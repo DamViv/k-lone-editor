@@ -16,6 +16,8 @@ import {
   toggleLink, setLinkMode, hitTest, rectOf, isEditable, isResizable, sameRef, linkBadges,
 } from "../src/editor/core/edit.js";
 import { rle, replay } from "../src/core/replay.js";
+import { FAMILIES, TOOLS } from "../src/editor/core/options.js";
+import { toolState } from "../src/editor/core/rules.js";
 import { createView } from "./view.js";
 import { createProps } from "./props.js";
 import { createPlayer } from "./play.js";
@@ -31,16 +33,11 @@ const STATUS_LOOK = {
   [STATUS.INVALID]: { icon: "✕", text: "invalide" },
 };
 
-/** Palette par familles (§7.11). Les familles des étapes suivantes sont affichées grisées avec leur raison. */
-const PALETTE = [
-  ["Sélection", [["select", "↖", "Sélection"]]],
-  ["Décor", [["block", "■", "Bloc"]]],
-  ["Mécanismes", [["door", "▥", "Porte / trappe"], ["plate", "▁", "Bouton"], ["link", "⇄", "Lien bouton → piège"]]],
-  ["Dangers", [["spikes", "▲", "Pointes"]]],
-  ["Monstres", [[null, "◉", "Nettoyeurs", "étape 4c"]]],
-  ["Robots et stations", [["entry", "☺", "Départ"], ["exit", "⇲", "Sortie"]]],
-  ["Spéciaux", [[null, "∞", "Boucles, fil…", "étape 4e"]]],
-];
+/** Palette par familles (§7.11), construite depuis la table du cœur (options.js, TOOLS). Outil d'une étape suivante, ou
+ * qui ferait refuser le niveau (rules.js, toolState) : grisé, avec sa raison écrite. */
+const AVAILABLE_STEP = "1b";
+const PALETTE = [["Sélection", TOOLS.filter((t) => t.family === null)],
+  ...Object.entries(FAMILIES).map(([k, name]) => [name, TOOLS.filter((t) => t.family === k)]).filter(([, items]) => items.length)];
 const TOOL_HINTS = {
   select: "Cliquez un élément pour le choisir, glissez pour le déplacer, tirez une poignée pour le redimensionner.",
   block: "Tracez un rectangle (clic seul : 64 × 32).", spikes: "Tracez des pointes (clic seul : 64 × 16). Collées sous un bloc, elles pendent.",
@@ -137,17 +134,20 @@ function renderTools() {
   for (const [family, items] of PALETTE) {
     const g = document.createElement("div"); g.className = "pgroup";
     const h = document.createElement("h3"); h.textContent = family; g.append(h);
-    for (const [id, ic, name, later] of items) {
+    for (const { id, icon, label, step } of items) {
       const b = document.createElement("button");
       b.type = "button"; b.className = "tool";
-      const why = later ? `pas encore : ${later}` : id === "entry" && d.stations !== undefined ? "niveau à stations : départ remplacé par les stations" : "";
+      const st = toolState(d, id);
+      const whys = [...(step !== AVAILABLE_STEP ? [`pas encore : étape ${step}`] : []), ...st.reasons];
+      const why = whys.join(" · ");
       b.disabled = !!why;
+      if (why) b.title = why;
       b.setAttribute("aria-pressed", String(tool === id));
-      const i = document.createElement("span"); i.className = "ic"; i.setAttribute("aria-hidden", "true"); i.textContent = ic;
-      const t = document.createElement("span"); t.textContent = (tool === id ? "✔ " : "") + name;
+      const i = document.createElement("span"); i.className = "ic"; i.setAttribute("aria-hidden", "true"); i.textContent = icon;
+      const t = document.createElement("span"); t.textContent = (tool === id ? "✔ " : "") + label;
       if (why) { const w = document.createElement("span"); w.className = "why"; w.textContent = why; t.append(w); }
       b.append(i, t);
-      if (id && !why) b.addEventListener("click", () => setTool(id));
+      if (!why) b.addEventListener("click", () => setTool(id));
       g.append(b);
     }
     box.append(g);

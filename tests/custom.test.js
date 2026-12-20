@@ -98,12 +98,19 @@ test("import : taille et nombre d'éléments bornés (protège contre un texte d
   assert.match(parseLevelText(JSON.stringify(d2)).error, /traps/);
 });
 
-test("import : les champs inconnus sont ignorés (rien d'inattendu ne s'infiltre dans le niveau)", () => {
-  const doc = { ...newLevelDoc("perso-f", "F"), evil: "<script>", __proto__injected: 1, polluer: { a: 1 } };
-  const r = parseLevelText(JSON.stringify(doc));
-  assert.equal(r.ok, true);
-  assert.equal(r.doc.evil, undefined); assert.equal(r.doc.polluer, undefined); assert.equal(r.doc.__proto__injected, undefined);
-  assert.equal({}.polluer, undefined);
+// Étape 3 de l'éditeur (20/12/2026) : l'import ne PERD plus rien (designNotes, champs inconnus gardés tels quels, comme
+// données : le chargeur ignore ce qu'il ne lit pas). Remplace l'ancien test « les champs inconnus sont ignorés ».
+test("import : designNotes et champs inconnus GARDÉS comme données, sans jamais toucher aux prototypes", () => {
+  const doc = { ...newLevelDoc("perso-f", "F"), designNotes: ["note"], evil: "<script>", polluer: { a: 1 } };
+  const text = JSON.stringify(doc).replace(/^\{/, '{"__proto__":{"polluer":1},"constructor":{"prototype":{"polluer":2}},');
+  const r = parseLevelText(text);
+  assert.equal(r.ok, true, r.error);
+  assert.deepEqual(r.doc.designNotes, ["note"]); assert.equal(r.doc.evil, "<script>"); assert.deepEqual(r.doc.polluer, { a: 1 });
+  assert.equal(Object.getPrototypeOf(r.doc), Object.prototype, "le prototype du niveau n'est pas remplacé");
+  assert.equal({}.polluer, undefined, "aucun objet pollué");
+  assert.equal(Object.prototype.hasOwnProperty.call(r.doc, "__proto__"), false, "« __proto__ » : seule clé retirée");
+  assert.ok(r.notes.some((n) => /__proto__/.test(n)), "et l'auteur en est informé");
+  assert.deepEqual(r.doc.constructor, { prototype: { polluer: 2 } }, "« constructor » reste une simple donnée");
 });
 
 test("import : un niveau invalide est refusé avec la raison du chargeur (Warden collé au départ, départ dans un bloc)", () => {

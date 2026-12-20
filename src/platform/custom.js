@@ -1,16 +1,16 @@
 // NIVEAUX PERSONNALISÉS : sauvegarde locale, export et import par texte (copier/coller).
-// Un texte collé vient de l'EXTÉRIEUR : on ne lui fait pas confiance. Taille bornée, champs filtrés, niveau refusé s'il est
+// Un texte collé vient de l'EXTÉRIEUR : on ne lui fait pas confiance. Taille bornée, aucun champ perdu (cœur commun), niveau refusé s'il est
 // invalide (messages clairs), et la solution enregistrée est REJOUÉE : si elle ne gagne pas, elle est retirée (le niveau
 // reste jouable mais n'est plus "validé").
 
 import { buildLevel } from "../core/loader.js";
 import { replay, isRunList } from "../core/replay.js";
 import { validateDoc } from "../editor/model.js";
+import { importLevel, compactLevel, IMPORT_LIMITS, NAME_MAX, TAGS_MAX } from "../editor/core/io.js";
 
 const KEY = "neon-sacrifice:custom:v1";
-/** Limites d'un niveau importé (au-delà : refusé). */
-export const LIMITS = Object.freeze({ chars: 300000, terrain: 300, traps: 120, plates: 60, cleaners: 20, checkpoints: 4 });
-const ALLOWED = ["id", "name", "version", "width", "seed", "entry", "exit", "terrain", "traps", "triggers", "plates", "checkpoints", "purgeZones", "cleaners", "gravityEvents", "roster", "startChassis", "team", "view", "squad", "stations", "budget", "loops", "tether", "maxCarcasses", "tags", "difficulty", "sacrificesRequired", "maxDurationS", "declaredSolution"];
+/** Limites d'un niveau importé (au-delà : refusé) : celles du cœur commun. */
+export const LIMITS = IMPORT_LIMITS;
 
 /** Identifiant neuf et unique pour un niveau perso. */
 export function newCustomId(existing = [], now = Date.now()) {
@@ -59,9 +59,9 @@ export function createCustomStore(storage) {
   };
 }
 
-/** Texte d'export : le niveau en JSON compact (sans les champs vides), prêt à être copié. */
+/** Texte d'export : le niveau en JSON compact, prêt à être copié (cœur commun : aucun champ ajouté, retiré ni réordonné). */
 export function exportLevelText(doc) {
-  return JSON.stringify(doc);
+  return compactLevel(doc);
 }
 
 /** Le niveau porte-t-il une solution qui GAGNE au rejeu ? (c'est ce qui le rend "validé") */
@@ -73,29 +73,32 @@ export function isValidated(doc) {
   } catch (_) { return false; }
 }
 
+/** Listes que l'éditeur du téléphone suppose présentes (src/editor/model.js) : ajoutées VIDES si absentes (le jeu les lit pareil). */
+const PHONE_LISTS = ["traps", "triggers", "plates", "checkpoints", "purgeZones", "cleaners", "gravityEvents"];
+
 /**
  * Lit un texte collé. Renvoie soit { ok: true, doc, validated, notes }, soit { ok: false, error } avec un message clair.
+ * L'import passe par le cœur commun (src/editor/core/io.js, importLevel) : RIEN n'est perdu, ni designNotes, ni les champs
+ * inconnus, ni maxCarcasses (1 à 12). Le téléphone n'AJOUTE que ce qui manque (listes vides, nom, étiquette « perso »,
+ * sacrifices 0), coupe un nom trop long ou des étiquettes en trop (avec une note), et retire une solution qui ne gagne pas
+ * (avec une note, décision du 20/12/2026).
  * @param {string} text
  * @param {string[]} [existingIds] Ids déjà pris : un doublon reçoit un id neuf (on n'écrase jamais un niveau).
  */
 export function parseLevelText(text, existingIds = []) {
   if (typeof text !== "string" || !text.trim()) return { ok: false, error: "Rien à importer : le texte est vide." };
   if (text.length > LIMITS.chars) return { ok: false, error: "Texte trop long pour être un niveau." };
-  const a = text.indexOf("{"), b = text.lastIndexOf("}");
-  if (a < 0 || b <= a) return { ok: false, error: "Ce texte ne ressemble pas à un niveau (aucun bloc { ... })." };
-  let raw;
-  try { raw = JSON.parse(text.slice(a, b + 1)); } catch (_) { return { ok: false, error: "Texte illisible : copiez-le en entier, sans rien ajouter ni retirer." }; }
-  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return { ok: false, error: "Ce texte n'est pas un niveau." };
-  const doc = {};
-  for (const k of ALLOWED) if (k in raw) doc[k] = raw[k];
-  for (const [k, max] of [["terrain", LIMITS.terrain], ["traps", LIMITS.traps], ["plates", LIMITS.plates], ["cleaners", LIMITS.cleaners], ["checkpoints", LIMITS.checkpoints]]) {
-    if (doc[k] !== undefined && (!Array.isArray(doc[k]) || doc[k].length > max)) return { ok: false, error: `Niveau refusé : « ${k} » est invalide ou dépasse ${max} éléments.` };
+  const r = importLevel(text, { existingIds, newId: () => newCustomId(existingIds) });
+  if (!r.ok) return r;
+  const doc = r.doc, notes = r.notes.slice();
+  if (typeof doc.name !== "string" || !doc.name.trim()) doc.name = "Niveau importé";
+  else if (doc.name.length > NAME_MAX) { doc.name = doc.name.slice(0, NAME_MAX); notes.push(`Nom trop long : coupé à ${NAME_MAX} caractères.`); }
+  if (doc.tags === undefined) doc.tags = ["perso"];
+  else if (!Array.isArray(doc.tags) || doc.tags.length > TAGS_MAX || doc.tags.some((t) => typeof t !== "string")) {
+    doc.tags = Array.isArray(doc.tags) ? doc.tags.filter((t) => typeof t === "string").slice(0, TAGS_MAX) : ["perso"];
+    notes.push(`Étiquettes : ${TAGS_MAX} textes au plus, le reste est retiré.`);
   }
-  const notes = [];
-  if (typeof doc.id !== "string" || !doc.id || existingIds.includes(doc.id)) { doc.id = newCustomId(existingIds); if (raw.id) notes.push("Identifiant déjà utilisé : le niveau a reçu un nouvel identifiant."); }
-  doc.name = typeof doc.name === "string" && doc.name.trim() ? doc.name.trim().slice(0, 22) : "Niveau importé";
-  doc.tags = Array.isArray(doc.tags) ? doc.tags.filter((t) => typeof t === "string").slice(0, 8) : ["perso"];
-  for (const k of ["traps", "triggers", "plates", "checkpoints", "purgeZones", "cleaners", "gravityEvents"]) if (doc[k] === undefined) doc[k] = [];
+  for (const k of PHONE_LISTS) if (doc[k] === undefined) doc[k] = [];
   const v = validateDoc(doc);
   if (!v.level || v.errors.length) return { ok: false, error: "Niveau invalide : " + v.errors.join(" ; ") };
   if (doc.declaredSolution !== undefined && !isRunList(doc.declaredSolution)) { doc.declaredSolution = []; notes.push("Solution illisible : retirée."); }
