@@ -8,7 +8,7 @@ import os from "node:os";
 import path from "node:path";
 import http from "node:http";
 import { fileURLToPath, pathToFileURL } from "node:url";
-import { createRelay, relayMiddleware, RELAY_PREFIX, MAX_BODY_BYTES } from "../tools/editor-relay/relay.mjs";
+import { createRelay, relayMiddleware, relayIdOk, fileFor, RELAY_PREFIX, MAX_BODY_BYTES } from "../tools/editor-relay/relay.mjs";
 import { formatLevel, isPersoId, MAX_LEVEL_CHARS } from "../src/editor/core/io.js";
 import { checkLevel } from "../src/editor/core/status.js";
 import { emptyLevel } from "../src/editor/core/doc.js";
@@ -82,22 +82,98 @@ test("relais : écriture conforme = fichier au format du jeu, aucun fichier temp
   }
 });
 
-test("relais : identifiants et chemins (id hors « perso- », remontée .., séparateurs) refusés, rien d'écrit hors du dossier", async () => {
-  const dir = freshDir();
-  for (const id of ["relais-01", "perso-../../x", "perso-a/b", "perso-a\\b", "..", "", 5]) {
-    const r = make(real, dir).handle(okSave({ doc: level(id) }));
-    assert.equal(r.status, 400, String(id));
+// Identifiants refusés sur TOUS les systèmes (20/12/2026 : sous Linux « \ » n'est pas un séparateur, « ..\evil » y était
+// accepté comme un nom de fichier). La liste blanche passe AVANT toute opération sur un chemin.
+const BAD_IDS = [
+  "../evil", "..\\evil", "a/b", "a\\b", "perso-ok/../x", "perso-ok\\..\\x", "perso-%2e%2e", "perso-a.json", "perso-a.b", "perso-..", "",
+  "perso-", "perso-" + "a".repeat(49), "PERSO-A", "perso-A", "Perso-a", "perso-a:b", "perso-c:", "perso-a b", " perso-a", "perso-a ", "perso-a\u0000", "perso-a\u0000.json",
+  "perso-é", "perso-ａ", "perso-a\u2215b", "perso-a\u2216b", "perso-a/", "perso-a\\", "perso--a", "relais-01",
+  "CON", "NUL", "COM1", "perso-CON", "perso-NUL", "perso-COM1", "perso-con", "perso-nul", "perso-com1", "perso-lpt9", "perso-aux", "perso-prn",
+  5, null, undefined, {}, ["perso-a"],
+];
+const GOOD_IDS = ["perso-a", "perso-essai-01", "perso-mj3k9x2a", "perso-" + "a".repeat(48), "perso-con-01", "perso-nul2"];
+
+/** Tous les FICHIERS sous un dossier (récursif). */
+const allFiles = (d) => fs.readdirSync(d, { withFileTypes: true }).flatMap((e) => (e.isDirectory() ? allFiles(path.join(d, e.name)).map((f) => e.name + "/" + f) : [e.name]));
+
+/** Un dossier de test isolé : <cas>/levels/perso ; on vérifiera <cas> en entier (le dossier ET ses parents dans <cas>). */
+function caseDir() { const c = path.join(TMP, `cas-${n++}`), d = path.join(c, "levels", "perso"); fs.mkdirSync(d, { recursive: true }); return { c, d }; }
+
+async function attackIds(mod, label) {
+  const leaks = [];
+  for (const id of BAD_IDS) {
+    const { c, d } = caseDir();
+    // idOk de l'appelant PERMISSIF : seule la liste blanche du relais protège.
+    const relay = make(mod, d, { idOk: () => true });
+    const w = relay.handle(okSave({ doc: { ...level(), id } }));   // id tel quel (undefined compris)
+    const r = typeof id === "string" ? relay.handle({ method: "GET", url: `${RELAY_PREFIX}/level/${encodeURIComponent(id)}`, remote: "127.0.0.1", headers: {} }) : { status: 400 };
+    const made = allFiles(c);
+    if (w.status !== 400 || r.status !== 400 || made.length) leaks.push(`${JSON.stringify(id)} → écriture ${w.status}, lecture ${r.status}, fichiers ${JSON.stringify(made)}`);
   }
-  assert.deepEqual(files(dir), []);
-  // Contrôle du chemin indépendant de l'id : même si l'id était accepté, rien n'est écrit hors du dossier.
-  const loose = make(real, dir, { idOk: () => true });
-  for (const id of ["../evil", "..\\evil", "sub/x"]) assert.equal(loose.handle(okSave({ doc: level(id) })).status, 400, id);
-  assert.deepEqual(files(path.dirname(dir)), ["perso"]);
-  assert.deepEqual(files(dir), []);
-  const m = await mutantRelay("chemin", "return path.dirname(f) === root ? f : null;", "return f;");
-  const loose2 = make(m, dir, { idOk: () => true });
-  assert.equal(loose2.handle(okSave({ doc: level("../evil") })).status, 200, "sans le contrôle du chemin, l'écriture sortirait du dossier");
-  assert.ok(fs.existsSync(path.join(path.dirname(dir), "evil.json")));
+  const outside = fs.readdirSync(TMP).filter((f) => f.endsWith(".json"));
+  if (outside.length) leaks.push(`${label} : fichiers hors des dossiers de test : ${outside.join(", ")}`);
+  return leaks;
+}
+
+test("relais : identifiants refusés sur tous les systèmes (liste blanche AVANT tout chemin), en écriture et en lecture, aucun fichier créé nulle part", async () => {
+  assert.deepEqual(await attackIds(real, "relais"), []);
+  for (const id of BAD_IDS) assert.equal(relayIdOk(id), false, JSON.stringify(id));
+  for (const id of GOOD_IDS) assert.equal(relayIdOk(id), true, id);
+  // Même relais avec l'idOk normal du cœur : idem.
+  const { c, d } = caseDir();
+  for (const id of BAD_IDS) assert.equal(make(real, d).handle(okSave({ doc: { ...level(), id } })).status, 400, JSON.stringify(id));
+  assert.deepEqual(allFiles(c), []);
+});
+
+test("relais : sans la liste blanche, des identifiants interdits passeraient (le test voit le défaut)", async () => {
+  const m = await mutantRelay("liste-blanche", 'export const relayIdOk = (id) => typeof id === "string" && RELAY_ID_RE.test(id) && !WINDOWS_RESERVED.test(id.slice(6));', 'export const relayIdOk = (id) => typeof id === "string";');
+  const leaks = await attackIds(m, "mutant");
+  assert.ok(leaks.some((l) => l.startsWith('"perso-a.b"')), "un point passerait : " + leaks.join(" | "));
+  assert.ok(leaks.some((l) => l.startsWith('"perso-con"')), "un nom réservé de Windows passerait");
+  // Le défaut de Linux : sans liste blanche, « ..\evil » est un nom de fichier ordinaire POUR LINUX (seule la liste le refuse).
+  assert.notEqual(m.fileFor("/srv/k/levels/perso", "..\\evil", undefined, path.posix), null);
+  assert.equal(fileFor("/srv/k/levels/perso", "..\\evil", undefined, path.posix), null);
+});
+
+test("relais : chemin fabriqué et contrôlé DANS le dossier, avec les règles de chemin de Linux et de Windows", async () => {
+  const roots = [[path.posix, "/srv/k/levels/perso"], [path.win32, "C:\\k\\levels\\perso"]];
+  for (const [p, root] of roots) {
+    for (const id of GOOD_IDS) assert.equal(fileFor(root, id, undefined, p), p.join(root, id + ".json"), id);
+    for (const id of BAD_IDS) assert.equal(fileFor(root, id, undefined, p), null, JSON.stringify(id));
+    assert.equal(fileFor(root, "perso-a", () => false, p), null, "le contrôle de l'appelant s'ajoute");
+  }
+  // Deuxième barrière seule (liste blanche retirée) : le contrôle du chemin refuse encore toute sortie du dossier.
+  const m1 = await mutantRelay("sans-liste", 'export const relayIdOk = (id) => typeof id === "string" && RELAY_ID_RE.test(id) && !WINDOWS_RESERVED.test(id.slice(6));', 'export const relayIdOk = (id) => typeof id === "string";');
+  for (const [p, root] of roots) for (const id of ["../evil", "sub/x", "../../x"]) assert.equal(m1.fileFor(root, id, undefined, p), null, `${p === path.posix ? "posix" : "win32"} ${id}`);
+  assert.equal(m1.fileFor("C:\\k\\levels\\perso", "..\\evil", undefined, path.win32), null);
+  // Les DEUX barrières retirées : l'écriture sort du dossier (le test le voit).
+  await mutantRelay("sans-rien", "  return p.dirname(f) === p.resolve(root) && p.basename(f) === id + \".json\" ? f : null;", "  return f;");
+  const m2b = await (async () => {
+    const src = fs.readFileSync(path.join(TMP, "relay-mutant-sans-rien.mjs"), "utf8").replace('export const relayIdOk = (id) => typeof id === "string" && RELAY_ID_RE.test(id) && !WINDOWS_RESERVED.test(id.slice(6));', 'export const relayIdOk = (id) => typeof id === "string";');
+    const f = path.join(TMP, "relay-mutant-sans-rien-2.mjs"); fs.writeFileSync(f, src); return import(pathToFileURL(f).href);
+  })();
+  const { c, d } = caseDir();
+  assert.equal(make(m2b, d, { idOk: () => true }).handle(okSave({ doc: level("../evil") })).status, 200);
+  assert.ok(fs.existsSync(path.join(c, "levels", "evil.json")), "sans les deux barrières, le fichier sort du dossier");
+  fs.rmSync(path.join(c, "levels", "evil.json"));
+});
+
+test("relais : la liste ignore les fichiers dont le nom ne passe pas la liste blanche (majuscules, points, noms réservés)", () => {
+  const { d } = caseDir(), relay = make(real, d);
+  relay.handle(okSave({ doc: level("perso-ok-01") }));
+  for (const f of ["PERSO-UP.json", "perso-a.b.json", "perso-con.json", "perso-x.JSON", ".perso-y.json", "perso-z.json.tmp", "perso-é.json"]) { try { fs.writeFileSync(path.join(d, f), "{}"); } catch (_) { /* nom refusé par ce système : rien à lister */ } }
+  assert.deepEqual(relay.handle({ method: "GET", url: `${RELAY_PREFIX}/list`, headers: {} }).json.levels.map((l) => l.id), ["perso-ok-01"]);
+});
+
+test("relais : casse des noms (Windows l'ignore, Linux non) : un fichier d'une autre casse n'est ni lu ni remplacé", () => {
+  const { d } = caseDir(), relay = make(real, d);
+  fs.writeFileSync(path.join(d, "PERSO-CASSE-01.json"), "à la main");
+  const insensitive = fs.existsSync(path.join(d, "perso-casse-01.json"));          // vrai sous Windows (et macOS), faux sous Linux
+  assert.equal(relay.handle({ method: "GET", url: `${RELAY_PREFIX}/level/perso-casse-01`, headers: {} }).status, 404);
+  const w = relay.handle(okSave({ doc: level("perso-casse-01"), replace: true, mtime: fs.statSync(path.join(d, "PERSO-CASSE-01.json")).mtimeMs }));
+  if (insensitive) { assert.equal(w.status, 409); assert.equal(w.json.code, "case"); }
+  else assert.equal(w.status, 200);
+  assert.equal(fs.readFileSync(path.join(d, "PERSO-CASSE-01.json"), "utf8"), "à la main");
 });
 
 test("relais : niveau invalide jamais écrit (message du chargeur renvoyé) ; demande sans niveau ; trop long", () => {

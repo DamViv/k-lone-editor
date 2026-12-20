@@ -11,7 +11,11 @@
 //  3. en-tête Origin = l'adresse du serveur (un autre site ouvert dans le navigateur ne peut pas écrire) ;
 //  4. en-tête X-KLone-Editor: 1 et type application/json (le navigateur doit demander la permission avant d'envoyer
 //     depuis un autre site, et ce serveur ne la donne pas) ;
-//  5. nom du fichier FABRIQUÉ ici : id « perso-… » vérifié, chemin résolu puis contrôlé DANS le dossier, jamais un lien ;
+//  5. nom du fichier FABRIQUÉ ici, en deux barrières : (a) l'id passe d'abord une LISTE BLANCHE stricte, la même sur
+//     tous les systèmes, AVANT toute opération sur un chemin (minuscules, chiffres, tirets : ni « / », ni « \ », ni point,
+//     ni « : », ni espace, ni octet nul, ni majuscule, ni Unicode, ni « % » ; ni nom réservé de Windows) ; (b) le chemin
+//     levels/perso/<id>.json est résolu puis contrôlé DANS le dossier (fileFor, testé avec les règles de chemin de Linux
+//     ET de Windows) ; jamais un lien ;
 //  6. taille bornée ; niveau refusé par le chargeur = rien d'écrit, le message est renvoyé ;
 //  7. aucun écrasement sans confirmation (replace: true) ; refus si le fichier a changé depuis qu'on l'a lu (mtime) ;
 //  8. écriture atomique (fichier temporaire puis renommage) : jamais de fichier à moitié écrit ;
@@ -24,6 +28,33 @@ import path from "node:path";
 export const RELAY_PREFIX = "/__editor-relay";
 /** Taille maximale du corps d'une requête (octets). */
 export const MAX_BODY_BYTES = 1000000;
+
+/** LISTE BLANCHE des identifiants, indépendante du système (20/12/2026 : sous Linux « \ » n'est pas un séparateur). */
+export const RELAY_ID_RE = /^perso-[a-z0-9][a-z0-9-]{0,47}$/;
+/** Noms de périphériques réservés par Windows (même suivis d'une extension) : refusés après « perso- » aussi. */
+const WINDOWS_RESERVED = /^(con|prn|aux|nul|com[0-9]|lpt[0-9])$/;
+
+/**
+ * L'identifiant passe-t-il la liste blanche ? (aucune opération sur un chemin)
+ * @param {unknown} id
+ * @returns {boolean}
+ */
+export const relayIdOk = (id) => typeof id === "string" && RELAY_ID_RE.test(id) && !WINDOWS_RESERVED.test(id.slice(6));
+
+/**
+ * Fichier d'un id dans le dossier `root` : liste blanche D'ABORD, puis chemin fabriqué (« <id>.json ») et contrôlé DANS
+ * le dossier. `p` = règles de chemin (node:path, ou path.posix / path.win32 dans les tests).
+ * @param {string} root dossier (déjà résolu)
+ * @param {unknown} id
+ * @param {(id:unknown)=>boolean} [extraOk] contrôle supplémentaire de l'appelant
+ * @param {typeof path} [p]
+ * @returns {string|null} chemin, ou null si refusé
+ */
+export function fileFor(root, id, extraOk = () => true, p = path) {
+  if (!relayIdOk(id) || !extraOk(id)) return null;
+  const f = p.resolve(root, id + ".json");
+  return p.dirname(f) === p.resolve(root) && p.basename(f) === id + ".json" ? f : null;
+}
 
 const LOOPBACK = new Set(["127.0.0.1", "::1", "::ffff:127.0.0.1"]);
 const LOCAL_HOSTS = new Set(["localhost", "127.0.0.1", "[::1]"]);
@@ -42,12 +73,10 @@ export function createRelay(opts) {
   const shown = opts.shownDir || "levels/perso";
 
   /** Chemin du fichier d'un id, ou null si l'id est refusé ou si le chemin sortirait du dossier. */
-  const fileOf = (id) => {
-    if (!opts.idOk(id)) return null;
-    const f = path.resolve(root, id + ".json");
-    return path.dirname(f) === root ? f : null;
-  };
+  const fileOf = (id) => fileFor(root, id, opts.idOk);
   const statOf = (f) => { try { return fs.lstatSync(f); } catch (_) { return null; } };
+  /** Le dossier contient-il EXACTEMENT ce nom ? (Windows ignore la casse : « PERSO-A.json » répondrait pour « perso-a.json ».) */
+  const exactName = (id) => { try { return fs.readdirSync(root).includes(id + ".json"); } catch (_) { return false; } };
   const nameIn = (text) => { try { const d = JSON.parse(text); return typeof d.name === "string" ? d.name : ""; } catch (_) { return ""; } };
 
   function list() {
@@ -56,7 +85,7 @@ export function createRelay(opts) {
     const levels = [];
     for (const n of names.sort()) {
       if (!n.endsWith(".json")) continue;
-      const id = n.slice(0, -5), f = fileOf(id), st = f && statOf(f);
+      const id = n.slice(0, -5), f = fileOf(id), st = f && statOf(f);   // nom qui ne passe pas la liste blanche : ignoré
       if (!st || !st.isFile()) continue;
       levels.push({ id, name: nameIn(fs.readFileSync(f, "utf8")), mtime: st.mtimeMs, size: st.size });
     }
@@ -67,7 +96,7 @@ export function createRelay(opts) {
     const f = fileOf(id);
     if (!f) return refuse(400, "Identifiant de niveau invalide.");
     const st = statOf(f);
-    if (!st || !st.isFile()) return refuse(404, `Aucun niveau « ${id} » dans ${shown}/.`);
+    if (!st || !st.isFile() || !exactName(id)) return refuse(404, `Aucun niveau « ${id} » dans ${shown}/.`);
     return { status: 200, text: fs.readFileSync(f, "utf8"), headers: { "x-klone-mtime": String(st.mtimeMs) } };
   }
 
@@ -89,6 +118,7 @@ export function createRelay(opts) {
     const errors = opts.validate(doc);
     if (errors.length) return refuse(422, "Niveau invalide, rien n'a été écrit : " + errors.join(" ; "));
     const st = statOf(f);
+    if (st && !exactName(doc.id)) return refuse(409, `Un fichier au nom presque identique (autre casse) existe déjà dans ${shown}/ : rien n'a été écrit.`, { code: "case" });
     if (st && !st.isFile()) return refuse(409, `« ${doc.id}.json » n'est pas un fichier ordinaire : rien n'a été écrit.`, { code: "not-file" });
     if (st && msg.replace !== true) return refuse(409, `« ${doc.id} » existe déjà dans ${shown}/.`, { code: "exists", mtime: st.mtimeMs, name: nameIn(fs.readFileSync(f, "utf8")) });
     if (st && msg.mtime !== st.mtimeMs) return refuse(409, `« ${doc.id} » a changé depuis qu'il a été lu : rouvrez-le avant de le remplacer.`, { code: "changed", mtime: st.mtimeMs });
