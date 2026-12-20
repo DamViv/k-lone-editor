@@ -501,3 +501,18 @@ test("équipe finie : l'éditeur n'ajoute JAMAIS de startChassis à un niveau à
   assert.equal(plain.setRoster(["RUNNER", "SHIELD"], "SHIELD"), true); assert.equal(plain.doc.startChassis, "SHIELD");
   assert.equal(plain.setStartChassis("RUNNER"), true); assert.equal(plain.doc.startChassis, "RUNNER");
 });
+
+// PASTILLE D'INVERSEUR (20/12/2026) : le chargeur refuse une pastille qui flotte ; l'éditeur du téléphone la recolle à sa surface
+// au déplacement et REFUSE de la lâcher en l'air (le niveau ne devient jamais invalide pour cette raison).
+test("inverseur : déplacé près du sol, il reste collé ; lâché en l'air, le déplacement est refusé ; le niveau reste accepté", () => {
+  const m = fresh();
+  const at = m.addInverter(400, 600);
+  assert.ok(at, "posé sur le sol");
+  const sel = { kind: "trap", index: at.index };
+  const y0 = m.doc.traps[at.index].rect.y;
+  assert.ok(m.move(sel, 100, 0), "glissé le long du sol");
+  assert.equal(m.doc.traps[at.index].rect.y, y0, "toujours posé");
+  assert.equal(m.move(sel, 0, -200), false, "lâché 200 px en l'air : refusé");
+  assert.equal(m.doc.traps[at.index].rect.y, y0);
+  assert.ok(loads(m.doc), "le niveau produit est accepté par le chargeur");
+});

@@ -243,3 +243,24 @@ test("inverseur dans un niveau à fil : la montée s'arrête au bout du fil (rob
     if (pile) assert.ok(ropeInvRun({ ...(await mutant("fil-passager-balance", [NO_SWING_RIDER])), ropeLength: tether.ropeLength }, pile).over > 0, "défaut « passager vivant d'un corps qui se balance hors de son fil » vu");
   }
 });
+
+// ---------------------------------------------------------------- pastille POSÉE (20/12/2026, décision de l'utilisateur)
+// Une pastille d'inverseur (total ou local) doit reposer sur un bloc : sol pour ↑, plafond pour ↓, à 2 px près, sous son centre.
+// Avant cette règle, une pastille FLOTTANTE juste au-dessus de la tête d'un BLINDÉ était touchée par l'ASPIRATEUR qu'il portait : un
+// robot PORTÉ déclenchait l'inverseur (vérifié, docs/ETUDE-INVERSEUR-LOCAL.md §3.2). Le chargeur refuse désormais ce niveau.
+const padRoom = (rect, dir) => ({ id: "inverseur-pastille", width: 800, seed: 1, maxCarcasses: 4, entry: { x: 300, y: 600 }, exit: { x: 720, y: 500, w: 40, h: 80 },
+  terrain: WALLS(800), ...EMPTY, traps: [{ id: "I", type: "INVERTER", rect, params: dir ? { dir } : {} }], roster: ["SHIELD"], squad: [{ chassis: "VACUUM", x: 300, y: 552 }] });
+const loads = (E, json) => { try { E.buildLevel(json); return "accepté"; } catch (e) { return e.message; } };
+const NO_REST = ["loader.js", "      if (!rests) fail(up", "      if (false) fail(up"];
+test("chargeur : une pastille d'inverseur qui flotte est refusée (message : où, et quoi faire) ; posée à 2 px près : acceptée", async () => {
+  const floating = padRoom({ x: 500, y: 584, w: 44, h: 8 });                    // au-dessus de la tête du BLINDÉ (y 592), loin du sol
+  const msg = loads(REAL, floating);
+  assert.match(msg, /inverseur "I" \(x 500, y 584\) : la pastille flotte\. Pose-la SUR un bloc/, msg);
+  assert.equal(loads(REAL, padRoom({ x: 500, y: 632, w: 44, h: 8 })), "accepté", "posée sur le sol");
+  assert.equal(loads(REAL, padRoom({ x: 500, y: 630, w: 44, h: 8 })), "accepté", "2 px au-dessus du sol : toléré");
+  assert.match(loads(REAL, padRoom({ x: 500, y: 629, w: 44, h: 8 })), /flotte/, "3 px : refusé");
+  assert.equal(loads(REAL, padRoom({ x: 500, y: 40, w: 44, h: 8 }, "DOWN")), "accepté", "collée sous le plafond");
+  assert.match(loads(REAL, padRoom({ x: 500, y: 60, w: 44, h: 8 }, "DOWN")), /Colle-la SOUS un bloc du plafond/, "↓ qui pend sous rien : refusé");
+  const m = await mutant("pastille-flottante", [NO_REST]);
+  assert.equal(loads(m, floating), "accepté", "défaut « pas de contrôle de la pastille » vu : le niveau serait accepté");
+});

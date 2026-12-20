@@ -15,6 +15,10 @@ import {
   addRect, addPlate, setEntry, setExit, moveTo, snapPosition, placeOnGrid, resizeTo, resizeRect, removeRef, duplicateRef, setProp, setName, setSolution,
   toggleLink, setLinkMode, hitTest, rectOf, isEditable, isResizable, sameRef, linkBadges,
 } from "../src/editor/core/edit.js";
+import {
+  switchStartMode, addStation, setStationBody, setStationPre, setStationUnlock, setBudgetTotal, setBudgetPer, setRosterBody, chooseStartChassis,
+  setTeam, addSquad, setSquadChassis, addCheckpoint, setLevelGravity, setMaxCarcasses, rosterOf, CHECKPOINT_SIZE,
+} from "../src/editor/core/robots.js";
 import { rle, replay } from "../src/core/replay.js";
 import { FAMILIES, TOOLS } from "../src/editor/core/options.js";
 import { toolState } from "../src/editor/core/rules.js";
@@ -35,7 +39,7 @@ const STATUS_LOOK = {
 
 /** Palette par familles (§7.11), construite depuis la table du cœur (options.js, TOOLS). Outil d'une étape suivante, ou
  * qui ferait refuser le niveau (rules.js, toolState) : grisé, avec sa raison écrite. */
-const AVAILABLE_STEP = "1b";
+const AVAILABLE_STEPS = new Set(["1b", "4d"]);
 const PALETTE = [["Sélection", TOOLS.filter((t) => t.family === null)],
   ...Object.entries(FAMILIES).map(([k, name]) => [name, TOOLS.filter((t) => t.family === k)]).filter(([, items]) => items.length)];
 const TOOL_HINTS = {
@@ -44,6 +48,10 @@ const TOOL_HINTS = {
   door: "Tracez une porte (clic seul : 20 × 120). Plus large que haute = trappe.", plate: "Cliquez pour poser un bouton, puis reliez-le avec l'outil LIEN.",
   link: "Cliquez un bouton puis une porte (ou l'inverse) : ajoute le lien, ou le retire s'il existe.",
   entry: "Cliquez pour poser le départ (un seul).", exit: "Cliquez pour poser la sortie (une seule).",
+  station: "Cliquez pour poser une station (4 au plus). Ses corps, son robot pré-imprimé et son verrou : panneau de droite.",
+  squad: "Cliquez pour poser un robot en veille (7 au plus). Son corps : panneau de droite.",
+  checkpoint: "Cliquez pour poser un point de contrôle (zone de passage 40 × 80).",
+  team: "Équipe finie ajoutée : réglez son ordre et ses corps dans les réglages du niveau.",
 };
 
 const $ = (id) => document.getElementById(id);
@@ -67,7 +75,7 @@ const doc = () => preview || history.doc;
 const view = createView($("edit-canvas"));
 const props = createProps($("props"), { act });
 const player = createPlayer({
-  canvas: $("play-canvas"), reducedMotion,
+  canvas: $("play-canvas"), reducedMotion, robots: $("play-robots"), chooser: $("play-chooser"), say: (t) => say(t, "warn"),
   onWin: showWin, onReplayEnd: showReplayEnd, onExit: exitPlay, onRestart: () => { $("play-panel").hidden = true; },
 });
 
@@ -138,7 +146,7 @@ function renderTools() {
       const b = document.createElement("button");
       b.type = "button"; b.className = "tool";
       const st = toolState(d, id);
-      const whys = [...(step !== AVAILABLE_STEP ? [`pas encore : étape ${step}`] : []), ...st.reasons];
+      const whys = [...(!AVAILABLE_STEPS.has(step) ? [`pas encore : étape ${step}`] : []), ...st.reasons];
       const why = whys.join(" · ");
       b.disabled = !!why;
       if (why) b.title = why;
@@ -155,6 +163,12 @@ function renderTools() {
 }
 
 function setTool(id) {
+  if (id === "team") {                                                    // ÉQUIPE : un champ du niveau, pas un objet à poser
+    tool = "select"; linkFrom = null; selection = null;
+    if (run(() => setTeam(history.doc, { mode: "FREE", bodies: [rosterOf(history.doc)[0]] }))) say(TOOL_HINTS.team, "good");
+    refresh();
+    return;
+  }
   tool = id; linkFrom = null;
   say(TOOL_HINTS[id]);
   refresh();
@@ -193,6 +207,24 @@ function act(op, ...a) {
   else if (op === "name") run(() => setName(d, a[0]));
   else if (op === "duplicate") duplicate();
   else if (op === "delete") removeSelection();
+  else if (op === "startMode") {
+    const r = switchStartMode(d, a[0]);
+    if (r.doc === d) return;
+    const what = a[0] === "STATIONS" ? "Passer aux STATIONS" : "Passer au DÉPART UNIQUE";
+    if (!window.confirm(`${what} retire : ${r.removed.join(", ")}. Continuer ?`)) return;
+    selection = null; commit(r.doc); say(`Mode de départ changé. Retiré : ${r.removed.join(", ")}.`, "good");
+  }
+  else if (op === "stationBody") run(() => setStationBody(d, a[0], a[1], a[2]));
+  else if (op === "stationPre") run(() => setStationPre(d, a[0], a[1]));
+  else if (op === "stationUnlock") run(() => setStationUnlock(d, a[0], a[1]));
+  else if (op === "budgetTotal") run(() => setBudgetTotal(d, a[0]));
+  else if (op === "budgetPer") run(() => setBudgetPer(d, a[0], a[1]));
+  else if (op === "rosterBody") run(() => setRosterBody(d, a[0], a[1]));
+  else if (op === "startChassis") run(() => chooseStartChassis(d, a[0]));
+  else if (op === "team") run(() => setTeam(d, a[0]));
+  else if (op === "squadChassis") run(() => setSquadChassis(d, a[0], a[1]));
+  else if (op === "gravity") run(() => setLevelGravity(d, a[0]));
+  else if (op === "maxCarcasses") run(() => setMaxCarcasses(d, a[0]));
   else if (op === "test") startPlay("play");
   else if (op === "replay") startPlay("replay");
 }
@@ -256,6 +288,9 @@ canvas.addEventListener("pointerdown", (e) => {
   if (tool === "plate") { const p = placeOnGrid(PLATE_SIZE, w.x, w.y, step()); run(() => addPlate(d, p.x, p.y)); return; }
   if (tool === "entry") { const p = placeOnGrid(ROBOT_SIZE, w.x, w.y, step()); run(() => setEntry(d, p.x, p.y)); return; }
   if (tool === "exit") { const p = placeOnGrid(EXIT_SIZE, w.x, w.y, step()); run(() => setExit(d, p.x, p.y)); return; }
+  if (tool === "station") { const p = placeOnGrid(ROBOT_SIZE, w.x, w.y, step()); run(() => addStation(d, p.x, p.y)); return; }
+  if (tool === "squad") { const p = placeOnGrid(ROBOT_SIZE, w.x, w.y, step()); run(() => addSquad(d, p.x, p.y)); return; }
+  if (tool === "checkpoint") { const p = placeOnGrid(CHECKPOINT_SIZE, w.x, w.y, step()); run(() => addCheckpoint(d, p.x, p.y)); return; }
   if (tool === "link") linkClick(hitTest(d, w.x, w.y, tol));
 });
 canvas.addEventListener("pointermove", (e) => {
@@ -313,7 +348,7 @@ const dialogOpen = () => [...document.querySelectorAll("dialog")].some((d) => d.
 
 window.addEventListener("keydown", (e) => {
   if (player.running) {
-    if (e.code === "Escape") { e.preventDefault(); exitPlay(); return; }
+    if (e.code === "Escape" && !player.choosing) { e.preventDefault(); exitPlay(); return; }
     player.key(e);
     return;
   }
@@ -353,7 +388,7 @@ function startPlay(mode) {
   $("play").hidden = false; $("play-panel").hidden = true;
   $("play-hint").textContent = mode === "replay"
     ? "Rejeu de la solution déclarée (aucune touche). R : recommencer · Échap : retour à l'édition"
-    : "Essai : touches du jeu (← → ou Q D, saut Espace / ↑ / Z, ⏻ X). R : recommencer · Échap : retour à l'édition";
+    : "Essai : touches du jeu (← → ou Q D, saut Espace / ↑ / Z, ⏻ X)" + (level.stations ? " · clic sur une station = imprimer (F G H J aussi)" : "") + (level.stations || level.squad ? " · robots : boutons ou 1 à 4, SWAP E" : "") + ". R : recommencer · Échap : retour à l'édition";
   const st = $("stage");
   player.fitInto(st.clientWidth, st.clientHeight - 30);
   player.start(d, level, mode);

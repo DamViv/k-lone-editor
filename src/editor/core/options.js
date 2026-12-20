@@ -88,7 +88,7 @@ export const OPTIONS = Object.freeze([
   row("portal.pair", "mechanisms", "traps[PORTAL].params.pair", "Portail partenaire", shape("identifiant d'un autre portail"), "—", "4b", ["portal-pair"]),
   row("portal.oneWay", "mechanisms", "traps[PORTAL].params.oneWay", "Portail à sens unique", bool(), false, "4b"),
   row("portal.facing", "mechanisms", "traps[PORTAL].params.facing", "Portail au sol ou au plafond", oneOf(["UP", "DOWN"]), "UP", "4b"),
-  row("inverter.dir", "mechanisms", "traps[INVERTER].params.dir", "Sens de l'inverseur", oneOf(["UP", "DOWN"]), "UP", "4b", ["inverter-surface"]),
+  row("inverter.dir", "mechanisms", "traps[INVERTER].params.dir", "Sens de l'inverseur", oneOf(["UP", "DOWN"]), "UP", "4b", ["inverter-surface", "inverter-rests"]),
   row("power.startOn", "mechanisms", "traps[commandable].params.startOn", "État au départ", bool(), "selon le type", "1b"),
   row("power.threshold", "mechanisms", "traps[commandable].params.threshold", "Boutons maintenus nécessaires", { kind: "intOrAll", text: "entier de 1 à 8 ou ALL", ok: (v) => v === "ALL" || (Number.isInteger(v) && v >= 1 && v <= 8) }, 1, "4b"),
   row("power.tempo", "mechanisms", "traps[commandable].params.tempo", "Bascule automatique", posNum(60, " s"), "absent", "4b"),
@@ -143,7 +143,7 @@ export const OPTIONS = Object.freeze([
   row("loops", "special", "loops {maxTicks}", "Boucles REC / REPLAY", shape("plusieurs robots, sans portail"), "absentes", "4e", ["loops-needs-robots", "loops-portals", "loops-tether"]),
   row("loops.maxTicks", "special", "loops.maxTicks", "Durée d'un enregistrement", int(LOOP_MIN_TICKS, LOOP_TICKS_MAX, " ticks"), LOOP_TICKS_DEFAULT, "4e"),
   row("portal", "mechanisms", "traps[PORTAL]", "Portail", shape("par paire"), "—", "4b", ["portal-loops", "portal-tether"]),
-  row("inverter", "mechanisms", "traps[INVERTER]", "Inverseur de gravité", shape("surface en face"), "—", "4b"),
+  row("inverter", "mechanisms", "traps[INVERTER]", "Inverseur de gravité", shape("posé sur une surface, surface en face"), "—", "4b"),
   row("tether", "special", "tether {length}", "Fil", shape("stations, sans boucles ni portails"), "absent", "4e", ["tether-needs-stations", "tether-loops", "tether-portals", "tether-gravityEvents"]),
   row("tether.length", "special", "tether.length", "Longueur du fil", int(TETHER_MIN_PX, TETHER_MAX_PX, " px"), "obligatoire", "4e"),
 ]);

@@ -24,6 +24,21 @@ import { buildTether } from "./tether.js";
 
 const TRAP_TYPES = ["SPIKES", "CRUMBLE", "LASER", "GRAVITY_FLIP", "DOOR", "PORTAL", "INVERTER"];
 const EMITTERS = ["TOP", "BOTTOM", "LEFT", "RIGHT"];
+/** Contact d'une pastille d'inverseur avec sa surface : 2 px (même marge que la surface en face de sa colonne). */
+export const INVERTER_REST_TOL = 2 * 16;
+/**
+ * La pastille `r` d'un inverseur repose-t-elle sur un bloc solide sous son CENTRE (sol pour UP, plafond pour DOWN), à `tol`
+ * près ? Mêmes unités pour tout (1/16 px dans le chargeur, px × 16 dans l'éditeur). Seule source de cette règle.
+ * @param {Array<{x:number,y:number,w:number,h:number,ghost?:boolean}>} terrain
+ * @param {{x:number,y:number,w:number,h:number}} r
+ * @param {boolean} up
+ * @param {number} [tol]
+ * @returns {boolean}
+ */
+export function padRests(terrain, r, up, tol = INVERTER_REST_TOL) {
+  const cx = r.x + r.w / 2;
+  return terrain.some((tr) => tr.ghost !== true && cx >= tr.x && cx <= tr.x + tr.w && Math.abs(up ? tr.y - (r.y + r.h) : tr.y + tr.h - r.y) <= tol);
+}
 const POWERABLE = ["DOOR", "LASER", "SPIKES", "PORTAL", "INVERTER"];   // pièges qu'une plaque de pression peut commander
 const BEHAVIORS = ["JANITOR", "WARDEN"];
 /** Façons dont un bouton agit sur un objet : MAINTENU (inverse l'état tant qu'il est enfoncé), ACTIVER / DÉSACTIVER (à l'enfoncement, l'état est mémorisé), BASCULER (chaque enfoncement l'inverse). */
@@ -211,7 +226,13 @@ export function buildLevel(json, opts = {}) {
       if (j < 0 || j === i || traps[j].type !== "PORTAL") fail(`portail "${t.id}" : le portail "${t.params.pair}" n'existe pas (ou c'est lui-même)`);
       t.gate = { kind: "PORTAL", to: j };
     } else if (t.type === "INVERTER") {
-      const r = t.rect, cx = r.x + r.w / 2;
+      const r = t.rect, cx = r.x + r.w / 2, up = t.params.dir === "UP";
+      // PASTILLE POSÉE (20/12/2026, TOTAL et LOCAL) : elle repose sur un bloc solide sous son centre (sol pour UP, plafond pour
+      // DOWN), à INVERTER_REST_TOL près ; une pastille flottante est refusée (un robot PORTÉ pourrait la toucher)
+      const rests = padRests(terrain, r, up);
+      if (!rests) fail(up
+        ? `inverseur "${t.id}" (x ${r.x / 16}, y ${r.y / 16}) : la pastille flotte. Pose-la SUR un bloc (bas de la pastille à y ${(r.y + r.h) / 16} contre le dessus d'un bloc, à 2 px près, sous son centre x ${cx / 16}) ou ajoute un bloc dessous.`
+        : `inverseur "${t.id}" (x ${r.x / 16}, y ${r.y / 16}) : la pastille flotte. Colle-la SOUS un bloc du plafond (haut de la pastille à y ${r.y / 16} contre le dessous d'un bloc, à 2 px près, au-dessus de son centre x ${cx / 16}) ou ajoute un bloc au-dessus.`);
       let surfaceY = null;
       for (const tr of terrain) {
         if (tr.ghost || cx < tr.x || cx > tr.x + tr.w) continue;                 // un bloc traversable n'est pas une surface

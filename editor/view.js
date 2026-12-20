@@ -5,8 +5,10 @@
 
 import { elementsOf, linkBadges, linkPairs, sameRef, isResizable, LINK_MODE_LABELS } from "../src/editor/core/edit.js";
 import { WORLD_H } from "../src/editor/core/doc.js";
+import { stationGeometry, drawLock } from "../src/render/stations.js";
+import { CHASSIS } from "../src/core/chassis.js";
 
-const COL = { bg: "#070910", world: "#0d1020", grid: "#1a2140", gridMajor: "#24305a", frame: "#39e0ff", block: "#2a3560", blockLine: "#5a76c8", spikes: "#ff5c7a", door: "#ffcc4d", plate: "#5cff9d", entry: "#39e0ff", exit: "#c58bff", other: "#9aa3c0", sel: "#39e0ff", text: "#e6e9f5", link: "#ffffff" };
+const COL = { station: "#39e0ff", squad: "#5fb4cc", checkpoint: "#5cff9d", bg: "#070910", world: "#0d1020", grid: "#1a2140", gridMajor: "#24305a", frame: "#39e0ff", block: "#2a3560", blockLine: "#5a76c8", spikes: "#ff5c7a", door: "#ffcc4d", plate: "#5cff9d", entry: "#39e0ff", exit: "#c58bff", other: "#9aa3c0", sel: "#39e0ff", text: "#e6e9f5", link: "#ffffff" };
 export const HANDLE_PX = 9;
 const HANDLES = ["nw", "n", "ne", "e", "se", "s", "sw", "w"];
 
@@ -167,6 +169,19 @@ export function createView(canvas) {
       ctx.fillStyle = COL.entry; ctx.fillRect(r.x + r.w * 0.25, r.y + r.h * 0.25, 3, 4); ctx.fillRect(r.x + r.w * 0.62, r.y + r.h * 0.25, 3, 4);
       return;
     }
+    if (e.kind === "station") return drawStation(doc, e, px);
+    if (e.kind === "squad") {                                            // ROBOT EN VEILLE : silhouette de SON corps, yeux fermés
+      const b = doc.squad[e.ref.i], d = CHASSIS[b.chassis] || CHASSIS.RUNNER, w = d.w / 16, h = d.h / 16;
+      const x = r.x + (r.w - w) / 2, y = r.y + r.h - h;
+      ctx.strokeStyle = COL.squad; ctx.lineWidth = 2 * px; roundRect(x, y, w, h, 4); ctx.stroke();
+      ctx.fillStyle = COL.squad; ctx.fillRect(x + w * 0.2, y + Math.min(10, h * 0.35), w * 0.22, 2); ctx.fillRect(x + w * 0.58, y + Math.min(10, h * 0.35), w * 0.22, 2);
+      return;
+    }
+    if (e.kind === "checkpoint") {                                       // POINT DE CONTRÔLE : zone en tirets + fanion
+      ctx.strokeStyle = COL.checkpoint; ctx.lineWidth = 1.5 * px; ctx.setLineDash([6 * px, 4 * px]); ctx.strokeRect(r.x, r.y, r.w, r.h); ctx.setLineDash([]);
+      ctx.beginPath(); ctx.moveTo(r.x + 8, r.y + r.h); ctx.lineTo(r.x + 8, r.y + 10); ctx.lineTo(r.x + 26, r.y + 17); ctx.lineTo(r.x + 8, r.y + 24); ctx.stroke();
+      return;
+    }
     if (e.kind === "exit") {                                             // SORTIE : cadre et flèche vers l'intérieur
       const down = doc.exit.facing === "DOWN";
       ctx.strokeStyle = COL.exit; ctx.lineWidth = 2 * px; ctx.strokeRect(r.x, r.y, r.w, r.h);
@@ -175,6 +190,27 @@ export function createView(canvas) {
       return;
     }
     ctx.strokeStyle = COL.other; ctx.setLineDash([4 * px, 4 * px]); ctx.strokeRect(r.x, r.y, r.w, r.h); ctx.setLineDash([]);   // NON MODIFIABLE : pointillés
+  }
+
+  /** STATION : porte et chapeau aux proportions du jeu (render/stations.js), corps proposés dans le chapeau, robot pré-imprimé, cadenas. */
+  function drawStation(doc, e, px) {
+    const st = doc.stations.find((x) => x.id === e.ref.id), bodies = (st.bodies || []).filter((c) => CHASSIS[c]);
+    const lv = { stations: [{ spawn: { x: st.x * 16, y: st.y * 16 } }], printers: [{ gravity: st.gravity === -1 ? -1 : 1 }] };
+    const g = stationGeometry(lv, 0, { bodies: bodies.map((chassis, index) => ({ chassis, index })), capacity: 0 });
+    ctx.strokeStyle = COL.station; ctx.fillStyle = "rgba(57,224,255,0.12)"; ctx.lineWidth = 2 * px;
+    ctx.fillRect(g.portal.x, g.portal.y, g.portal.w, g.portal.h); ctx.strokeRect(g.portal.x, g.portal.y, g.portal.w, g.portal.h);   // PORTE
+    const h = g.hat, narrowTop = !g.flipped;                             // CHAPEAU trapézoïdal (pointe vers le haut, ou vers le bas au plafond)
+    ctx.beginPath();
+    if (narrowTop) { ctx.moveTo(h.x + h.inset, h.y); ctx.lineTo(h.x + h.w - h.inset, h.y); ctx.lineTo(h.x + h.w, h.y + h.h); ctx.lineTo(h.x, h.y + h.h); }
+    else { ctx.moveTo(h.x, h.y); ctx.lineTo(h.x + h.w, h.y); ctx.lineTo(h.x + h.w - h.inset, h.y + h.h); ctx.lineTo(h.x + h.inset, h.y + h.h); }
+    ctx.closePath(); ctx.stroke();
+    ctx.fillStyle = COL.station;
+    for (const rb of g.robots) ctx.fillRect(rb.box.x, rb.box.y, rb.box.w, rb.box.h);   // corps proposés, à leur taille dans le chapeau
+    if (st.pre && CHASSIS[st.pre]) {                                      // robot pré-imprimé : sa silhouette dans la porte
+      const d = CHASSIS[st.pre], w = d.w / 16, hh = d.h / 16, r = e.rect, y = st.gravity === -1 ? r.y : r.y + r.h - hh;
+      ctx.lineWidth = 1.5 * px; roundRect(r.x + (r.w - w) / 2, y, w, hh, 4); ctx.stroke();
+    }
+    if (st.unlock !== undefined) drawLock(ctx, g.cx, g.portal.y + g.portal.h / 2, COL.station, 1);
   }
 
   function roundRect(x, y, w, h, rad) {
@@ -198,7 +234,7 @@ export function createView(canvas) {
     if (e.kind === "exit") return label("SORTIE", r.x + r.w / 2, r.y - 4 / cam.zoom, COL.exit, "center");
     if (e.kind === "other") return label(e.label + " · non modifiable", r.x, r.y - 3 / cam.zoom, COL.other, "left");
     if (w < 24 && e.kind !== "door") return;                           // trop petit à ce zoom : l'étiquette gênerait
-    const color = { spikes: COL.spikes, door: COL.door, plate: COL.plate }[e.kind] || COL.text;
+    const color = { spikes: COL.spikes, door: COL.door, plate: COL.plate, station: COL.station, squad: COL.squad, checkpoint: COL.checkpoint }[e.kind] || COL.text;
     label(e.label, r.x, r.y - 3 / cam.zoom, color, "left");
   }
 

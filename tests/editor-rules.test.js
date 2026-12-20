@@ -28,6 +28,8 @@ const clone = (o) => JSON.parse(JSON.stringify(o));
 const FLOOR = { x: 0, y: 640, w: 1280, h: 80 }, EXIT = { x: 1100, y: 560, w: 40, h: 80 };
 /** Départ unique, un sol, une sortie. */
 const one = (extra = {}) => ({ id: "r", width: 1280, entry: { x: 100, y: 600 }, exit: { ...EXIT }, terrain: [{ ...FLOOR }], ...extra });
+/** Comme one(), avec un plafond (dessous à y 40). */
+const ceil = (extra = {}) => { const d = one(extra); d.terrain.push({ x: 0, y: 0, w: 1280, h: 40 }); return d; };
 const noEntry = (extra = {}) => { const d = one(extra); delete d.entry; return d; };
 const station = (i, pre = i === 0) => ({ id: "s" + (i + 1), x: 100 + i * 120, y: 600, bodies: ["RUNNER"], ...(pre ? { pre: "RUNNER" } : {}) });
 /** Niveau à n stations (la première a un robot pré-imprimé) et une réserve. */
@@ -109,7 +111,12 @@ const CASES = {
     apply: setTrapParam("pair") },
   "inverter-surface": { key: "inverter.dir",
     blocked: { doc: withTraps(one(), [{ id: "i1", type: "INVERTER", rect: { x: 600, y: 560, w: 40, h: 80 } }]), value: "UP", ctx: (d) => ({ trap: trapOf(d, "i1") }) },
-    allowed: { doc: withTraps(one(), [{ id: "i1", type: "INVERTER", rect: { x: 600, y: 560, w: 40, h: 80 } }]), value: "DOWN", ctx: (d) => ({ trap: trapOf(d, "i1") }) },
+    allowed: { doc: withTraps(ceil(), [{ id: "i1", type: "INVERTER", rect: { x: 600, y: 632, w: 44, h: 8 } }]), value: "UP", ctx: (d) => ({ trap: trapOf(d, "i1") }) },
+    apply: setTrapParam("dir") },
+  // pastille posée sur le sol, plafond au-dessus : ↑ permis ; ↓ grisé (elle ne touche pas le plafond, elle flotterait)
+  "inverter-rests": { key: "inverter.dir",
+    blocked: { doc: withTraps(ceil(), [{ id: "i1", type: "INVERTER", rect: { x: 600, y: 632, w: 44, h: 8 } }]), value: "DOWN", ctx: (d) => ({ trap: trapOf(d, "i1") }) },
+    allowed: { doc: withTraps(ceil(), [{ id: "i1", type: "INVERTER", rect: { x: 600, y: 40, w: 44, h: 8 } }]), value: "DOWN", ctx: (d) => ({ trap: trapOf(d, "i1") }) },
     apply: setTrapParam("dir") },
   "laser-pulse": { key: "laser.pulse",
     blocked: { doc: withTraps(one(), [{ id: "l1", type: "LASER", rect: { x: 600, y: 300, w: 10, h: 340 } }]), value: { period: 60, on: 60 }, ctx: (d) => ({ trap: trapOf(d, "l1") }) },

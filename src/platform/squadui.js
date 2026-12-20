@@ -5,7 +5,7 @@
 // toujours au suivant. Ces appuis passent par l'entrée normale : une partie enregistrée se rejoue à l'identique.
 
 import { CHASSIS } from "../core/chassis.js";
-import { INPUT } from "../core/input.js";
+import { INPUT, selectBit } from "../core/input.js";
 import { squadOrder } from "../core/game.js";
 import { stationOrder, byWeight } from "../render/stations.js";
 
@@ -23,6 +23,21 @@ export function squadRoster(state) {
   return squadOrder(state).map((r) => ({
     id: r.id, chassis: r.chassis, weight: (CHASSIS[r.chassis] || CHASSIS.RUNNER).pushWeight, controlled: r === state.robot,
   }));
+}
+
+/**
+ * SÉLECTION DIRECTE d'un robot vivant (bouton du jeu, essai de l'éditeur PC) : bits à envoyer CE tick pour prendre le robot `id`.
+ * null : impossible (mort entre-temps, rang hors des 4 sélections, ou déjà contrôlé) : oublier la demande ; 0 : attendre (passage
+ * dans un portail ou un inverseur, partie arrêtée).
+ * @param {Object} state
+ * @param {number} id
+ * @returns {number|null}
+ */
+export function pickMask(state, id) {
+  const k = squadRoster(state).findIndex((r) => r.id === id);
+  if (k < 0 || k > 3 || !state.robot || state.robot.id === id) return null;
+  if (state.transit || state.phase !== "PLAYING") return 0;
+  return INPUT.SWAP | selectBit(k);
 }
 
 /**

@@ -62,3 +62,8 @@ textarea { width: 100%; background: #0e1120; color: var(--text); border: 1px sol
 .list li { display: flex; gap: 8px; align-items: center; padding: 4px 0; border-top: 1px solid var(--line); }
 .list li span { flex: 1; overflow-wrap: anywhere; }
 @media (prefers-reduced-motion: reduce) { * { transition: none !important; animation: none !important; } }
+/* Essai : robots vivants (sélection directe) et choix du corps d'une station (étape 4d) */
+.playrobots { display: flex; gap: 6px; justify-content: center; margin-top: 6px; }
+.playrobots button { padding: 4px 10px; }
+.playchooser { position: absolute; left: 50%; top: 40%; transform: translate(-50%, -50%); background: #0d1020; border: 2px solid var(--accent); padding: 10px 14px; display: flex; flex-wrap: wrap; gap: 6px; align-items: center; max-width: 80%; }
+.playchooser p { width: 100%; margin: 0 0 6px; }

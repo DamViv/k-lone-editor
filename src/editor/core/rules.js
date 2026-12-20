@@ -6,7 +6,7 @@
 // forcée, est refusée par le chargeur ; la combinaison permise est acceptée.
 
 import { px } from "../../core/constants.js";
-import { DEFAULT_START_ON } from "../../core/loader.js";
+import { DEFAULT_START_ON, padRests } from "../../core/loader.js";
 import { OPTIONS, TOOLS, optionOf } from "./options.js";
 
 const hasStations = (d) => d.stations !== undefined;
@@ -35,6 +35,13 @@ function inverterHasSurface(d, t, dir) {
     return dir === "UP" ? tr.y + tr.h <= r.y + px(2) : tr.y >= r.y + r.h - px(2);
   });
 }
+
+/** La pastille d'un inverseur REPOSE-t-elle sur un bloc (sol pour UP, plafond pour DOWN), EXACTEMENT comme le chargeur (2 px) ? */
+export function inverterRests(d, t, dir) {
+  return !!t.rect && padRests(list(d, "terrain").map(rectPx), rectPx(t.rect), dir === "UP");
+}
+/** Rectangle en 1/16 px (comme le chargeur). */
+const rectPx = (b) => ({ x: px(b.x), y: px(b.y), w: px(b.w), h: px(b.h), ghost: b.ghost === true });
 
 /**
  * Une règle : `on` = "tool" (ajouter l'élément ou le champ) ou "value" (choisir une valeur) ;
@@ -94,6 +101,8 @@ export const RULES = Object.freeze([
     (d, v, c) => !(c.trap && v !== c.trap.id && list(d, "traps").some((t) => t.id === v && t.type === "PORTAL"))),
   rule("inverter-surface", "value", "Inverseur : aucune surface en face dans ce sens (il faut un bloc solide dans sa colonne).",
     (d, v, c) => !c.trap || !inverterHasSurface(d, c.trap, v)),
+  rule("inverter-rests", "value", "Inverseur : la pastille doit reposer sur un bloc (sur le sol pour ↑, sous le plafond pour ↓), jamais flotter.",
+    (d, v, c) => !c.trap || !inverterRests(d, c.trap, v)),
   rule("laser-pulse", "value", "Laser pulsé : il faut 0 < durée allumée < période.",
     (d, v) => !v || !(v.period > 0 && v.on > 0 && v.on < v.period)),
   // §3.9 Boutons

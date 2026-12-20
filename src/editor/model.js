@@ -7,9 +7,9 @@
 // Toutes les opérations renvoient un NOUVEAU document (immuable) : l'annulation est un simple empilement d'anciens documents.
 
 import { buildLevel } from "../core/loader.js";
-import { ROBOT_W, ROBOT_H } from "../core/constants.js";
+import { ROBOT_W, ROBOT_H, px } from "../core/constants.js";
 import { CHASSIS } from "../core/chassis.js";
-import { LINK_MODES, DEFAULT_START_ON } from "../core/loader.js";
+import { LINK_MODES, DEFAULT_START_ON, padRests } from "../core/loader.js";
 
 /** Pas de la grille d'accrochage (px). */
 export const GRID = 10;
@@ -312,6 +312,7 @@ export function createEditorModel(initialDoc) {
           const cx = t.rect.x + t.rect.w / 2, ceil = (t.params.facing || t.params.dir) === "DOWN";
           if (ceil) { const b = surfaceAbove(n, cx, t.rect.y + t.rect.h); if (b !== null && t.rect.y - b <= MAGNET) t.rect.y = b; }
           else { const s2 = surfaceBelow(n, cx, t.rect.y + t.rect.h - 12, 12); if (s2 !== null && s2 - (t.rect.y + t.rect.h) <= MAGNET && s2 - (t.rect.y + t.rect.h) >= -12) t.rect.y = s2 - t.rect.h; }
+          if (t.type === "INVERTER" && !padRests(n.terrain.map((b) => ({ x: px(b.x), y: px(b.y), w: px(b.w), h: px(b.h), ghost: b.ghost })), { x: px(t.rect.x), y: px(t.rect.y), w: px(t.rect.w), h: px(t.rect.h) }, !ceil)) return false;   // une pastille d'inverseur ne flotte jamais (chargeur)
         }
       }
       else if (kind === "plate") {

@@ -44,6 +44,7 @@ const fail = (m) => { throw new EditError(m); };
 
 /**
  * Référence d'un élément : {kind:"terrain", i} | {kind:"trap", id} | {kind:"plate", id} | {kind:"entry"} | {kind:"exit"}
+ * | {kind:"station", id} | {kind:"squad", i} | {kind:"checkpoint", id} (étape 4d)
  * | {kind:"other", family, i} (élément non modifiable : family = champ du niveau).
  * @param {Object|null} a
  * @param {Object|null} b
@@ -54,18 +55,23 @@ const TRAP_LABELS = { SPIKES: "Pointes", DOOR: "Porte", LASER: "Laser", PORTAL: 
 const PLATE_LABELS = { PLATE: "Bouton", SWITCH: "Interrupteur", DETECTOR: "Détecteur" };
 const CLEANER_SIZE = { JANITOR: { w: 36, h: 36 }, WARDEN: { w: 44, h: 52 } };
 
-/** Familles NON modifiables à l'étape 1b, dessinées en cadre étiqueté. */
+/** Familles NON modifiables pour l'instant, dessinées en cadre étiqueté. */
 const OTHER_FAMILIES = [
-  ["checkpoints", "Point de contrôle", (e) => e.rect],
   ["triggers", "Déclencheur", (e) => e.rect],
   ["purgeZones", "Zone de purge", (e) => e.rect],
   ["cleaners", "Nettoyeur", (e) => e.home && { x: e.home.x, y: e.home.y, ...(CLEANER_SIZE[e.behavior] || { w: e.w || 36, h: e.h || 36 }) }],
-  ["stations", "Station", (e) => ({ x: e.x, y: e.y, ...ROBOT_SIZE })],
-  ["squad", "Robot en veille", (e) => ({ x: e.x, y: e.y, ...ROBOT_SIZE })],
 ];
+/** ÉTAPE 4d : familles modifiables repérées par id (stations, points de contrôle) ou par rang (robots en veille). */
+const ROBOT_FAMILIES = [
+  ["checkpoints", "checkpoint", "Point de contrôle", (e) => e.rect],
+  ["stations", "station", "Station", (e) => ({ x: e.x, y: e.y, ...ROBOT_SIZE })],
+  ["squad", "squad", "Robot en veille", (e) => ({ x: e.x, y: e.y, ...ROBOT_SIZE })],
+];
+const refIn = (kind, e, i) => (kind === "squad" ? { kind, i } : { kind, id: e.id });
+const findIn = (doc, ref) => { const fam = ROBOT_FAMILIES.find((f) => f[1] === ref.kind); if (!fam) return null; const a = doc[fam[0]]; if (!Array.isArray(a)) return null; return ref.kind === "squad" ? a[ref.i] || null : a.find((e) => e && e.id === ref.id) || null; };
 
 /** Champs du niveau que l'éditeur ne sait pas encore modifier (affichés dans les réglages s'ils sont présents). */
-export const LEVEL_FIELDS_LOCKED = Object.freeze({ view: "vue fixe", stations: "stations", budget: "réserve", squad: "robots en veille", team: "équipe", loops: "boucles", tether: "fil", roster: "corps", startChassis: "corps de départ", gravityEvents: "gravité programmée", maxCarcasses: "carcasses", designNotes: "notes de conception" });
+export const LEVEL_FIELDS_LOCKED = Object.freeze({ view: "vue fixe", loops: "boucles", tether: "fil", gravityEvents: "gravité programmée", designNotes: "notes de conception" });
 
 /** « Pointes p1 », mais « pointes1 » seul quand l'id contient déjà le mot (pas de « Pointes pointes1 »). */
 const named = (label, id) => (!id ? label : String(id).toLowerCase().startsWith(label.toLowerCase().slice(0, 5)) ? String(id) : `${label} ${id}`);
@@ -84,6 +90,8 @@ export function isEditable(doc, ref) {
   if (ref.kind === "plate") { const p = findPlate(doc, ref.id); return !!p && (p.kind === undefined || p.kind === "PLATE") && isRect(p.rect); }
   if (ref.kind === "entry") return !!doc.entry;
   if (ref.kind === "exit") return isRect(doc.exit);
+  if (ref.kind === "station" || ref.kind === "squad") { const e = findIn(doc, ref); return !!e && typeof e.x === "number" && typeof e.y === "number"; }
+  if (ref.kind === "checkpoint") { const e = findIn(doc, ref); return !!e && isRect(e.rect) && !!e.spawn && typeof e.spawn.x === "number" && typeof e.spawn.y === "number"; }
   return false;
 }
 
@@ -101,6 +109,14 @@ export function elementsOf(doc) {
   for (const [family, label, rectOf] of OTHER_FAMILIES) {
     if (!Array.isArray(doc[family])) continue;
     doc[family].forEach((e, i) => { const r = e && rectOf(e); if (isRect(r)) out.push({ ref: { kind: "other", family, i }, kind: "other", rect: r, label: named(label, e.id), editable: false }); });
+  }
+  for (const [family, kind, label, rectOf] of ROBOT_FAMILIES) {
+    if (!Array.isArray(doc[family])) continue;
+    doc[family].forEach((e, i) => {
+      const r = e && rectOf(e); if (!isRect(r)) return;
+      const ref = refIn(kind, e, i), editable = isEditable(doc, ref);
+      out.push({ ref: editable ? ref : { kind: "other", family, i }, kind: editable ? kind : "other", rect: r, label: kind === "squad" ? `${label} ${i + 1}` : named(label, e.id), editable });
+    });
   }
   for (const t of doc.traps || []) {
     if (!isRect(t.rect)) continue;
@@ -231,7 +247,7 @@ export function addPlate(doc, x, y) {
  * @returns {{doc:Object, ref:Object}}
  */
 export function setEntry(doc, x, y) {
-  if (doc.stations !== undefined) fail("Niveau à stations : le départ est remplacé par les stations (non modifiables pour l'instant).");
+  if (doc.stations !== undefined) fail("Niveau à stations : le départ est remplacé par les stations (mode de départ : réglages du niveau).");
   const n = clone(doc);
   n.entry = n.entry ? Object.assign(n.entry, { x, y }) : { x, y };
   return { doc: n, ref: { kind: "entry" } };
@@ -258,6 +274,8 @@ function boxIn(n, ref) {
   if (ref.kind === "plate") return findPlate(n, ref.id).rect;
   if (ref.kind === "entry") return n.entry;
   if (ref.kind === "exit") return n.exit;
+  if (ref.kind === "station" || ref.kind === "squad") return findIn(n, ref);
+  if (ref.kind === "checkpoint") return findIn(n, ref).rect;
   return null;
 }
 
@@ -269,6 +287,7 @@ export function moveTo(doc, ref, x, y) {
   requireEditable(doc, ref);
   const n = clone(doc), b = boxIn(n, ref);
   if (b.x === x && b.y === y) return doc;
+  if (ref.kind === "checkpoint") { const c = findIn(n, ref); c.spawn.x += x - b.x; c.spawn.y += y - b.y; }   // le robot réimprimé suit sa zone
   b.x = x; b.y = y;
   return n;
 }
@@ -326,6 +345,20 @@ export function removeRef(doc, ref) {
     n.plates = n.plates.filter((p) => p.id !== ref.id);
   } else if (ref.kind === "entry") delete n.entry;
   else if (ref.kind === "exit") delete n.exit;
+  else if (ref.kind === "station") {
+    const rest = n.stations.filter((s) => s.id !== ref.id);
+    if (!rest.length) fail("Il reste au moins une station : pour revenir au départ unique, changez le mode de départ (réglages du niveau).");
+    if (!rest.some((s) => s.pre !== undefined)) fail("Au moins une station doit garder un robot pré-imprimé : donnez-en un à une autre station d'abord.");
+    const per = n.budget && n.budget.per ? Object.keys(n.budget.per) : [];
+    const orphan = per.find((k) => !rest.some((s) => Array.isArray(s.bodies) && s.bodies.includes(k)));
+    if (orphan) fail(`La réserve plafonne « ${orphan} », que plus aucune station n'imprimerait : retirez d'abord ce plafond.`);
+    n.stations = rest;
+  } else if (ref.kind === "squad") { n.squad.splice(ref.i, 1); if (!n.squad.length) delete n.squad; }
+  else if (ref.kind === "checkpoint") {
+    const by = (n.stations || []).find((s) => s.unlock === ref.id);
+    if (by) fail(`La station « ${by.id} » est verrouillée par ce point de contrôle : retirez d'abord son verrou.`);
+    n.checkpoints = n.checkpoints.filter((c) => c.id !== ref.id);
+  }
   return n;
 }
 
@@ -336,6 +369,7 @@ export function removeRef(doc, ref) {
 export function duplicateRef(doc, ref, dx, dy) {
   requireEditable(doc, ref);
   if (ref.kind === "entry" || ref.kind === "exit") fail("Le départ et la sortie sont uniques.");
+  if (ref.kind === "station" || ref.kind === "squad" || ref.kind === "checkpoint") fail("Posez-en un nouveau avec son outil (ses réglages dépendent du reste du niveau).");
   const n = clone(doc);
   if (ref.kind === "terrain") { const r = { ...n.terrain[ref.i] }; r.x += dx; r.y += dy; n.terrain.push(r); return { doc: n, ref: { kind: "terrain", i: n.terrain.length - 1 } }; }
   if (ref.kind === "trap") {

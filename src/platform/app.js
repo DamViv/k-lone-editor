@@ -17,8 +17,7 @@ import { createGestures } from "./gestures.js";
 import { createSave, safeLocalStorage } from "./save.js";
 import { createZoomPref } from "./zoompref.js";
 import { createTopBar, BAR_H } from "./topbar.js";
-import { squadRoster, squadButtonCount, stationSlots, stationKeyMask } from "./squadui.js";
-import { INPUT, selectBit } from "../core/input.js";
+import { squadRoster, squadButtonCount, stationSlots, stationKeyMask, pickMask } from "./squadui.js";
 import { createPauseMenu } from "./pausemenu.js";
 import { createStationBubble } from "./bubble.js";
 import { createLostScreen } from "./lostscreen.js";
@@ -137,11 +136,11 @@ export function createApp(env, levelsJson, opts = {}) {
   /** Bits à ajouter à CE tick pour la demande en cours (0 : rien, ou on attend la fin d'un transit). Oublie la demande une fois envoyée. */
   function pickBits() {
     if (pickTarget === null) return 0;
-    const k = squadRoster(state).findIndex((r) => r.id === pickTarget);
-    if (k < 0 || k > 3 || !state.robot || state.robot.id === pickTarget) { pickTarget = null; return 0; }   // mort entre-temps, ou déjà contrôlé
-    if (state.transit || state.phase !== "PLAYING") return 0;                                             // on attend
+    const m = pickMask(state, pickTarget);                                // squadui.js (aussi utilisé par l'essai de l'éditeur PC)
+    if (m === null) { pickTarget = null; return 0; }                     // mort entre-temps, ou déjà contrôlé
+    if (m === 0) return 0;                                               // on attend
     pickTarget = null;
-    return INPUT.SWAP | selectBit(k);
+    return m;
   }
   function loadLevel(name) {
     if (!levels[name]) return;
