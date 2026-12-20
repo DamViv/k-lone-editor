@@ -120,7 +120,7 @@ export const PORTAL_SCENES = [
     [...rep(60, 0), ...rep(150, R), ...rep(60, 0)]],
 ];
 
-// ---- Inverseur qui emporte sa pile (19/12/2026) : la pile se retourne autour du robot ----
+// ---- Inverseur qui emporte sa pile (19/12/2026 ; option A le 20/12/2026 : la pile monte en bloc, le corps du haut porte) ----
 const invPile = (terrain = [], squad = [{ chassis: "VACUUM", x: 100, y: 552 }]) => ({ id: "inverseur-pile-gravite", width: 800, seed: 1, maxCarcasses: 4,
   entry: { x: 100, y: 600 }, exit: { x: 720, y: 560, w: 40, h: 80 }, terrain: [...WALLS(800), CEIL, ...terrain], ...EMPTY,
   traps: [{ id: "I", type: "INVERTER", rect: { x: 500, y: 632, w: 44, h: 8 }, params: {} }, { id: "J", type: "INVERTER", rect: { x: 300, y: 40, w: 44, h: 8 }, params: { dir: "DOWN" } }],

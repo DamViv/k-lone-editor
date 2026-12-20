@@ -20,5 +20,6 @@ export const SITES = [
   ["balancement-pose", ["swing.js", "    if (isGrounded(robot, g, solids)) {", "    if (isGrounded(robot, 1, solids)) {"]],
   ["balancement-sol", ["swing.js", "robot.onGround = isGrounded(robot, g, solids);", "robot.onGround = isGrounded(robot, 1, solids);"]],
   ["portail-ordre-pile", ["gates.js", "(g > 0 ? b.y + b.h - (a.y + a.h) : a.y - b.y) || a.id - b.id", "b.y + b.h - (a.y + a.h) || a.id - b.id"]],
+  ["inverseur-bout-de-pile", ["gates.js", "up ? -dy : dy + b.h - robot.h", "-dy"]],   // option A (20/12/2026) : décalage de l'arrivée
   ["porte-du-sol", ["traps.js", 'traps[t].params.closeFrom === "BOTTOM"', "false"]],
 ];

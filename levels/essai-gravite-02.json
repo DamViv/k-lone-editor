@@ -154,7 +154,7 @@
   "difficulty": 4,
   "sacrificesRequired": 0,
   "maxDurationS": 60,
-  "designNotes": "Démonstration (20/12/2026) : portail et inverseur avec une pile à plusieurs robots. Le BLINDÉ porte un ASPIRATEUR : portail par-dessus le mur (la pile passe), inverseur (la pile se retourne autour de lui), bloc au sol infranchissable, au plafond l'ASPIRATEUR descend et tient la plaque, le BLINDÉ passe la porte. En gravité inversée, ◀ et ▶ sont échangés. Solution écrite par tools/author-gravite2.mjs.",
+  "designNotes": "Démonstration (20/12/2026) : portail et inverseur avec une pile à plusieurs robots. Le BLINDÉ porte un ASPIRATEUR : portail par-dessus le mur (la pile passe), inverseur (la pile monte en bloc : l'ASPIRATEUR touche le plafond et porte le BLINDÉ, qui doit en descendre avant 30 ticks sinon l'ASPIRATEUR est écrasé), bloc au sol infranchissable, au plafond l'ASPIRATEUR va tenir la plaque, le BLINDÉ passe la porte. En gravité inversée, ◀ et ▶ sont échangés. Solution écrite par tools/author-gravite2.mjs.",
   "declaredSolution": [
     [
       2,
@@ -181,8 +181,8 @@
       1
     ],
     [
-      2,
-      12
+      1,
+      59
     ],
     [
       0,

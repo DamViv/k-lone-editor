@@ -117,57 +117,81 @@ test("inverseur : tout le niveau se retourne à la FIN du passage ; un robot imp
   assert.ok(m.born.y > 620 * 16, "défaut : il apparaîtrait posé au sol, comme si la gravité était normale");
 });
 
-// INVERSEUR ET PILE (19/12/2026, choix de l'utilisateur : « un robot emmène ce qu'il porte, jamais ce qui le porte ») : le BLINDÉ
-// (contrôlé, 32 × 48) porte un ASPIRATEUR (28 × 14, décalage −14 : posé sur sa tête). Il monte de y 592 à y 40 (dessous du plafond)
-// en 40 ticks ; la pile se retourne AUTOUR de lui : décalage −14 → 48 − (−14) − 14 = 48, l'ASPIRATEUR finit sous lui (y 88).
-const PILE_ROOM = (terrain = []) => ({ id: "inverseur-pile", width: 800, seed: 1, maxCarcasses: 4, entry: { x: 100, y: 600 }, exit: { x: 720, y: 560, w: 40, h: 80 },
-  terrain: [...WALLS(800), ...terrain], ...EMPTY, traps: [{ id: "I", type: "INVERTER", rect: { x: 500, y: 632, w: 44, h: 8 }, params: {} }], roster: ["SHIELD"], squad: [{ chassis: "VACUUM", x: 100, y: 552 }] });
+// INVERSEUR ET PILE, OPTION A (20/12/2026, docs/ETUDE-GRAVITE-PILE.md, choix de l'utilisateur) : la pile monte la colonne EN BLOC,
+// sans tourner, comme avec GRAVITY_FLIP ; le corps du HAUT touche le plafond et porte les autres ; le robot contrôlé finit en bas.
+// Le BLINDÉ (contrôlé, 32 × 48) porte un ASPIRATEUR (28 × 14, décalage −14) : l'ASPIRATEUR arrive contre le plafond (y 40), le
+// BLINDÉ sous lui (y 54) ; charge 4 ≥ 1 + 2 → annonce de 30 ticks puis CRUSH. Le plus lourd en haut (COUREUR qui porte un
+// BLINDÉ) : stable. Plafond trop bas pour le corps du haut : il reste à l'entrée (carcasse), l'arrivée est recalculée sans lui.
+const PILE_ROOM = (terrain = [], squad = [{ chassis: "VACUUM", x: 100, y: 552 }], roster = ["SHIELD"]) => ({ id: "inverseur-pile", width: 800, seed: 1, maxCarcasses: 4,
+  entry: { x: 100, y: 600 }, exit: { x: 720, y: 560, w: 40, h: 80 },
+  terrain: [...WALLS(800), ...terrain], ...EMPTY, traps: [{ id: "I", type: "INVERTER", rect: { x: 500, y: 632, w: 44, h: 8 }, params: {} }], roster, squad });
 const toInv = [...rep(200, R)].map((m, t) => (t < 190 ? m : 0));
-const pileRun = (E, terrain) => {
+const pileRun = (E, terrain, squad, roster, inputs = [...toInv, ...rep(80, 0)]) => {
   let atExit = null, gap0 = null;
-  const r = play(E, PILE_ROOM(terrain), [...toInv, ...rep(80, 0)], (s, t) => {
+  const r = play(E, PILE_ROOM(terrain, squad, roster), inputs, (s) => {
     const v = s.others[0];
     if (gap0 === null && v) gap0 = [v.x - s.robot.x, v.y - s.robot.y];
-    if (!atExit && s.gravityDir < 0) atExit = { r: { ...s.robot }, v: v && { ...v } };
+    if (!atExit && s.gravityDir < 0) atExit = { r: { ...s.robot }, v: v && { ...v }, tick: s.tick };
   });
   return { ...r, atExit, gap0 };
 };
-const NO_INV_PILE = ["gates.js", "const riders = pileOf(state, robot).map(", "const riders = (g.kind === \"INVERTER\" ? [] : pileOf(state, robot)).map("];
-const NO_TURN = ["gates.js", "turn ? robot.h - dy - b.h : dy", "dy"];
-const NO_FIT = ["gates.js", "    if (freeExcept(state, level, { x: ax + dx, y: ay + dy1, w: b.w, h: b.h }, skip)) {", "    if (true) {"];
-test("inverseur avec plusieurs robots : le robot emmène ce qu'il porte, la pile retournée autour de lui", async () => {
+const PILE_MAP = "pileOf(state, robot).map((b) => [b, b.x - robot.x, b.y - robot.y])";
+const NO_INV_PILE = ["gates.js", PILE_MAP, "[]"];
+// l'ANCIENNE règle réintroduite : arrivée du robot sans décalage, pile retournée autour de lui
+const OLD_TURN = [["gates.js", "const arr = { x: base.x, y: up ? base.y + reach : base.y - reach };", "const arr = base;"],
+  ["gates.js", PILE_MAP, "pileOf(state, robot).map((b) => [b, b.x - robot.x, robot.h - (b.y - robot.y) - b.h])"]];
+const NO_STOP = ["gates.js", "      for (const [b] of plan.kept) { delete b.cv; delete b.slip; }\n", ""];
+const NO_FIT = ["gates.js", "const bad = kept.find(", "const bad = null && kept.find("];
+const NO_RECALC = ["gates.js", "reach = pileReach(robot, kept, up);", "reach = pileReach(robot, riders, up);"];
+const deaths = (ev) => ev.filter((e) => e.type === "robotDied");
+test("inverseur avec plusieurs robots (option A) : la pile monte en bloc, le corps du HAUT touche le plafond et porte ; léger sous lourd = écrasé", async () => {
   const { s, ev, atExit, gap0 } = pileRun(REAL);
   assert.ok(ev.some((e) => e.type === "gateEnter") && atExit, "le porteur est pris et la gravité se retourne");
-  assert.equal(atExit.r.y, 40 * 16, "BLINDÉ contre le plafond");
-  assert.deepEqual([atExit.v.x - atExit.r.x, atExit.v.y - atExit.r.y], [gap0[0], 48 * 16], "ASPIRATEUR juste SOUS lui, même décalage horizontal");
-  assert.equal(gap0[1], -14 * 16);
-  assert.equal(ev.filter((e) => e.type === "robotDied").length, 0);
-  const v = s.others[0];
-  assert.equal(v.y, s.robot.y + s.robot.h, "80 ticks plus tard : toujours porté (stable)");
+  assert.equal(gap0[1], -14 * 16, "au départ : ASPIRATEUR posé sur le BLINDÉ");
+  assert.equal(atExit.v.y, 40 * 16, "ASPIRATEUR contre le plafond");
+  assert.equal(atExit.r.y, 54 * 16, "BLINDÉ (contrôlé) arrivé plus bas, décalé de la hauteur de la pile");
+  assert.deepEqual([atExit.v.x - atExit.r.x, atExit.v.y - atExit.r.y], gap0, "la pile garde sa forme (aucune rotation)");
+  const d = deaths(ev);
+  assert.deepEqual(d.map((e) => [e.cause, !!e.idle, e.w]), [["CRUSH", true, 28 * 16]], "l'ASPIRATEUR, qui porte le BLINDÉ, est écrasé");
+  assert.ok(d[0].tick - atExit.tick >= 30, "après l'annonce de 30 ticks");
+  assert.equal(s.robot.y, s.carcasses[0].y + s.carcasses[0].h, "le BLINDÉ pend sous la carcasse, contre le plafond");
   const m1 = pileRun(await mutant("inv-sans-pile", [NO_INV_PILE]));
   assert.ok(m1.atExit.v.y > 500 * 16, "défaut « pile laissée » vu : l'ASPIRATEUR serait encore en bas au retournement");
-  const m2 = pileRun(await mutant("inv-sans-retournement", [NO_TURN]));
-  assert.ok(m2.ev.some((e) => e.type === "robotDied" && e.cause === "PORTAL") || m2.s.others.length === 0, "défaut « pile non retournée » vu : elle ne tiendrait pas (dans le plafond)");
+  const m2 = pileRun(await mutant("inv-ancien-retournement", OLD_TURN));
+  assert.ok(m2.atExit.r.y === 40 * 16 && deaths(m2.ev).length === 0, "défaut « ancienne règle (pile retournée autour du porteur) » vu");
+  const m3 = pileRun(await mutant("inv-sans-arret", [NO_STOP]));
+  assert.equal(deaths(m3.ev).length, 0, "défaut « la pile garde sa vitesse portée » vu : l'ASPIRATEUR glisserait hors du BLINDÉ");
 });
-test("inverseur avec plusieurs robots : un passager qui ne tiendrait pas sous le robot à l'arrivée devient carcasse à l'ENTRÉE ; arrivée occupée = refus", async () => {
-  // rebord fin à droite de la colonne (hors de son axe, x 530..570, y 90..100) : il recouvre la place d'arrivée de l'ASPIRATEUR
-  const ledge = [{ x: 530, y: 90, w: 40, h: 10 }];
-  const r = pileRun(REAL, ledge), d = r.ev.filter((e) => e.type === "robotDied"), enter = r.ev.find((e) => e.type === "gateEnter");
+test("inverseur avec plusieurs robots (option A) : le plus lourd en haut (COUREUR qui porte un BLINDÉ) : stable, le BLINDÉ porte au plafond", () => {
+  const run = pileRun(REAL, [], [{ chassis: "SHIELD", x: 100, y: 560 }], ["RUNNER"], [...rep(120, R), ...rep(150, 0)]);
+  const v = run.s.others[0];
+  assert.ok(run.atExit, "passé");
+  assert.equal(run.atExit.v.y, 40 * 16, "BLINDÉ contre le plafond");
+  assert.equal(run.atExit.r.y, (40 + 48) * 16, "COUREUR sous lui");
+  assert.equal(deaths(run.ev).length, 0, "charge 3 < 4 + 2 : personne n'est écrasé");
+  assert.equal(run.s.robot.y, v.y + v.h, "plus de 100 ticks plus tard : toujours suspendu sous le BLINDÉ");
+});
+test("inverseur avec plusieurs robots (option A) : plafond trop bas pour le corps du haut : carcasse à l'ENTRÉE, arrivée recalculée ; arrivée occupée = refus", async () => {
+  // l'ASPIRATEUR dépasse de 10 px à droite du BLINDÉ ; rebord au plafond hors de la colonne (x 545..560, y 40..50) : il le gêne,
+  // pas le BLINDÉ
+  const ledge = [{ x: 545, y: 40, w: 15, h: 10 }], wide = [{ chassis: "VACUUM", x: 112, y: 552 }];
+  const r = pileRun(REAL, ledge, wide), d = deaths(r.ev), enter = r.ev.find((e) => e.type === "gateEnter");
   assert.deepEqual(d.map((e) => [e.cause, !!e.idle, e.tick]), [["PORTAL", true, enter.tick]], "mort au départ du passage");
   assert.ok(d[0].y > 500 * 16, "carcasse laissée en bas, à l'entrée");
-  assert.equal(r.atExit.r.y, 40 * 16, "le BLINDÉ, lui, est passé");
-  const m = pileRun(await mutant("inv-trop-haut", [NO_FIT]), ledge);
-  assert.equal(m.ev.filter((e) => e.type === "robotDied").length, 0, "défaut « pas de vérification à l'arrivée » vu");
+  assert.equal(r.atExit.r.y, 40 * 16, "arrivée recalculée sans lui : le BLINDÉ touche le plafond");
+  const m = pileRun(await mutant("inv-trop-bas", [NO_FIT]), ledge, wide);
+  assert.ok(deaths(m.ev).every((e) => e.tick !== enter.tick) && m.atExit.r.y === 54 * 16, "défaut « pas de vérification au départ » vu : corps vu seulement à la fin du passage, BLINDÉ loin du plafond");
+  const m2 = pileRun(await mutant("inv-sans-recalcul", [NO_RECALC]), ledge, wide);
+  assert.equal(m2.atExit.r.y, 54 * 16, "défaut « arrivée non recalculée » vu : le BLINDÉ resterait loin du plafond");
   // arrivée occupée : plafond bas (dessous à y 300) ; un COUREUR en veille debout sur un rebord à côté de la colonne (x 540..600,
   // dessus à y 340) déborde sur la case d'arrivée (x 510..534, y 300..340)
   const busy = { ...PILE_ROOM(), id: "inverseur-occupe", squad: [{ chassis: "RUNNER", x: 528, y: 300 }], terrain: [...WALLS(800), { x: 20, y: 40, w: 760, h: 260 }, { x: 540, y: 340, w: 60, h: 20 }] };
   const occupied = (E) => play(E, busy, rep(300, R));
   const o = occupied(REAL);
   assert.ok(o.ev.some((e) => e.type === "gateBlocked") && o.s.gravityDir === 1, "arrivée occupée par un robot en veille : refusé");
-  const m2 = occupied(await mutant("inv-arrivee", [["gates.js", "  for (const o of state.others || []) if (rectsOverlap(rect, o)) return false;", ""]]));
-  assert.ok(m2.ev.some((e) => e.type === "gateEnter"), "défaut : le robot arriverait DANS le robot en veille");
+  const m3 = occupied(await mutant("inv-arrivee", [["gates.js", "  for (const o of state.others) if (!skip.has(o) && rectsOverlap(rect, o)) return false;", ""]]));
+  assert.ok(m3.ev.some((e) => e.type === "gateEnter"), "défaut : le robot arriverait DANS le robot en veille");
 });
-
 test("chargeur (G3) : inverseurs et GRAVITY_FLIP acceptés avec squad, stations, fil, boucles ; portails (G4) permis sauf avec le fil et les boucles, messages clairs", () => {
   const inv = { traps: [{ id: "I", type: "INVERTER", rect: { x: 500, y: 632, w: 44, h: 8 }, params: {} }] };
   const portals = { traps: [{ id: "P", type: "PORTAL", rect: { x: 300, y: 632, w: 44, h: 8 }, params: { pair: "Q" } }, { id: "Q", type: "PORTAL", rect: { x: 600, y: 632, w: 44, h: 8 }, params: {} }] };
@@ -183,4 +207,39 @@ test("chargeur (G3) : inverseurs et GRAVITY_FLIP acceptés avec squad, stations,
   assert.throws(() => REAL.buildLevel({ ...st, loops: { maxTicks: 60 }, ...portals }), /loops : portails refusés avec les boucles/);
   assert.throws(() => REAL.buildLevel({ ...st, tether: { length: 300 }, ...portals }), /un portail couperait le fil/);
   assert.throws(() => REAL.buildLevel({ ...st, tether: { length: 300 }, gravityEvents: [{ tick: 10, gravity: -1 }] }), /gravityEvents/);
+});
+
+// ---------------------------------------------------------------- fil et inverseur (20/12/2026, décision de l'utilisateur)
+// L'inverseur ne laisse jamais un corps plus loin que son fil : la montée s'arrête au bout du fil (comme le mur de fil), puis la
+// gravité se retourne à cet endroit. Fil de 560 px ; le plafond (y 40) est plus loin : au bout de la colonne, le BLINDÉ serait à
+// 656 px de sa station, l'ASPIRATEUR à 668. B (ASPIRATEUR) descend de son quai sur la tête de A (BLINDÉ) ; SWAP ; A va à l'inverseur.
+const ROPE_INV = (pile) => ({ id: "fil-inverseur", width: 800, seed: 1, maxCarcasses: 4, budget: { total: 2 }, exit: { x: 720, y: 560, w: 40, h: 80 },
+  stations: [...(pile ? [{ id: "B", x: 60, y: 512, bodies: ["VACUUM"], pre: "VACUUM" }] : []), { id: "A", x: 140, y: 600, bodies: ["SHIELD"], pre: "SHIELD" }],
+  terrain: [...WALLS(800), { x: 20, y: 552, w: 90, h: 88 }], ...EMPTY,
+  traps: [{ id: "I", type: "INVERTER", rect: { x: 500, y: 632, w: 44, h: 8 }, params: {} }], tether: { length: 560 } });
+const ropeInvRun = (E, pile) => {
+  let over = 0, atExit = null;
+  const walk = [...rep(200, R)].map((m, t) => (t < 180 ? m : 0));
+  const inputs = pile ? [...rep(60, 0), ...rep(30, R), ...rep(30, 0), SW, 0, ...walk, ...rep(150, 0)] : [...walk, ...rep(150, 0)];
+  const r = play(E, ROPE_INV(pile), inputs, (s, t, lv) => {
+    for (const b of [s.robot, ...s.others].filter(Boolean)) if (E.ropeLength(s, lv, b) > 560 * 16) over++;
+    if (!atExit && s.gravityDir < 0) atExit = { y: s.robot.y, n: s.others.length };
+  });
+  return { ...r, over, atExit };
+};
+// ancien code du balancement : un robot VIVANT posé sur un corps qui se balance descendait sans regarder son propre fil
+const NO_SWING_RIDER = ["swing.js", "moveY(r, tetherDy(state, level, r, dy),", "moveY(r, r.tie !== undefined ? tetherDy(state, level, r, dy) : dy,"];
+const NO_ROPE_STOP = ["gates.js", "      if (level.tether) {\n        // FIL : la montée", "      if (false) {\n        // FIL : la montée"];
+test("inverseur dans un niveau à fil : la montée s'arrête au bout du fil (robot seul et pile), la gravité se retourne là ; jamais plus loin que le fil", async () => {
+  const tether = await import("../src/core/tether.js");
+  for (const pile of [false, true]) {
+    const E = { ...REAL, ropeLength: tether.ropeLength }, r = ropeInvRun(E, pile), what = pile ? "pile" : "robot seul";
+    assert.ok(r.ev.some((e) => e.type === "gateExit") && r.atExit, `${what} : passé, gravité retournée`);
+    assert.ok(r.atExit.y > 100 * 16, `${what} : retourné loin du plafond (arrêté par le fil)`);
+    assert.equal(r.over, 0, `${what} : aucun corps au-delà de son fil, à aucun tick`);
+    if (pile) assert.equal(r.atExit.n, 1, "l'ASPIRATEUR est toujours là");
+    const m = ropeInvRun({ ...(await mutant("inv-fil-montee", [NO_ROPE_STOP])), ropeLength: tether.ropeLength }, pile);
+    assert.ok(m.over > 0, `${what} : défaut « montée sans fil » vu`);
+    if (pile) assert.ok(ropeInvRun({ ...(await mutant("fil-passager-balance", [NO_SWING_RIDER])), ropeLength: tether.ropeLength }, pile).over > 0, "défaut « passager vivant d'un corps qui se balance hors de son fil » vu");
+  }
 });

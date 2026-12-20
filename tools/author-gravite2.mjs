@@ -1,9 +1,10 @@
 // OUTIL D'AUTEUR : niveau de démonstration essai-gravite-02 « Pile et plafond » (20/12/2026).
 // Montre l'INVERSEUR et le PORTAIL avec une pile, à plusieurs robots : le BLINDÉ part avec un ASPIRATEUR sur la tête.
 //   1. portail A → B par-dessus un mur plein : la pile passe avec lui ;
-//   2. inverseur I : il monte au plafond, la pile se retourne autour de lui (l'ASPIRATEUR finit SOUS lui) ; tout le niveau se retourne ;
+//   2. inverseur I : la pile monte EN BLOC (option A, 20/12/2026) : l'ASPIRATEUR touche le plafond et porte le BLINDÉ ; tout le
+//      niveau se retourne ; le BLINDÉ doit quitter l'ASPIRATEUR avant la fin des 30 ticks d'annonce, sinon l'ASPIRATEUR est écrasé ;
 //   3. au sol, un bloc trop haut barre la route : on passe par le plafond ;
-//   4. au plafond, l'ASPIRATEUR descend du BLINDÉ et tient la plaque P (porte D maintenue ouverte), le BLINDÉ passe D et sort.
+//   4. au plafond, l'ASPIRATEUR va tenir la plaque P (porte D maintenue ouverte), le BLINDÉ passe D et sort.
 // En gravité inversée, ◀ et ▶ sont échangés (core/input.js) : l'outil pilote « à l'écran » (onScreen).
 // Usage : node tools/author-gravite2.mjs   (écrit levels/essai-gravite-02.json seulement si le rejeu gagne)
 import fs from "node:fs";
@@ -27,7 +28,7 @@ const level = {
   triggers: [], plates: [{ id: "P", rect: { x: 760, y: 100, w: 40, h: 6 }, facing: "DOWN", links: [{ id: "D", mode: "HOLD" }] }],
   checkpoints: [], purgeZones: [], cleaners: [], gravityEvents: [],
   tags: ["essai", "gravite", "inverseur", "portail", "pile", "plaque", "porte"], difficulty: 4, sacrificesRequired: 0, maxDurationS: 60,
-  designNotes: "Démonstration (20/12/2026) : portail et inverseur avec une pile à plusieurs robots. Le BLINDÉ porte un ASPIRATEUR : portail par-dessus le mur (la pile passe), inverseur (la pile se retourne autour de lui), bloc au sol infranchissable, au plafond l'ASPIRATEUR descend et tient la plaque, le BLINDÉ passe la porte. En gravité inversée, ◀ et ▶ sont échangés. Solution écrite par tools/author-gravite2.mjs.",
+  designNotes: "Démonstration (20/12/2026) : portail et inverseur avec une pile à plusieurs robots. Le BLINDÉ porte un ASPIRATEUR : portail par-dessus le mur (la pile passe), inverseur (la pile monte en bloc : l'ASPIRATEUR touche le plafond et porte le BLINDÉ, qui doit en descendre avant 30 ticks sinon l'ASPIRATEUR est écrasé), bloc au sol infranchissable, au plafond l'ASPIRATEUR va tenir la plaque, le BLINDÉ passe la porte. En gravité inversée, ◀ et ▶ sont échangés. Solution écrite par tools/author-gravite2.mjs.",
 };
 
 const L = buildLevel(level), s = createGame(L, []), inputs = [];
@@ -39,10 +40,10 @@ const R = INPUT.RIGHT, Lf = INPUT.LEFT;
 
 until(R, () => s.gravityDir < 0);                                   // portail puis inverseur, pile comprise
 until(0, () => !s.transit && s.robot.onGround, 60);
-until(R, () => cx(s.robot) >= 812);                                 // au plafond, passé au-delà de la plaque
+until(R, () => cx(s.robot) >= 812);                                 // au plafond : le BLINDÉ quitte l'ASPIRATEUR AVANT les 30 ticks (sinon écrasé), dépasse la plaque
 for (let i = 0; i < 4; i++) tick(0);
 tick(INPUT.SWAP); tick(0);                                          // l'ASPIRATEUR
-until(Lf, () => cx(s.robot) <= 780);                                // il descend du BLINDÉ et va sur la plaque
+until(R, () => cx(s.robot) >= 780);                                 // il va sur la plaque (resté au bout de la colonne de l'inverseur)
 for (let i = 0; i < 20; i++) tick(0);
 tick(INPUT.SWAP); tick(0);                                          // le BLINDÉ
 until(R, () => s.phase === "WON");

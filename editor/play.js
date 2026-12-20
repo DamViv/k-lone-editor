@@ -22,7 +22,8 @@ const REPLAY_GRACE_TICKS = 120;
 export function createPlayer(opts) {
   const canvas = opts.canvas, ctx = canvas.getContext("2d");
   const createCanvas = (w, h) => { const c = document.createElement("canvas"); c.width = w; c.height = h; return c; };
-  const renderer = createRenderer(ctx, { createCanvas });
+  // Aucun écran du jeu (victoire, menu) : l'éditeur a son propre panneau de fin d'essai (main.js).
+  const renderer = createRenderer(ctx, { createCanvas, gameScreens: false });
   renderer.setReducedMotion(!!opts.reducedMotion);
   // Le clavier du jeu n'écoute qu'une PORTE : l'éditeur ne lui transmet les touches que pendant l'essai (sinon il empêcherait
   // de taper dans les champs : il annule l'action par défaut des touches de jeu).
@@ -39,7 +40,6 @@ export function createPlayer(opts) {
   function restart() {
     events = []; state = createGame(level, events); rec = []; cursor = 0; after = 0; done = false;
     renderer.reset(); renderer.consume(events);
-    renderer.setWinInfo({ hasNext: false, record: false, best: null });
   }
 
   function step() {

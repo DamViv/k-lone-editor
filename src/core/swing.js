@@ -131,8 +131,8 @@ export function stepSwing(state, level, robot, def, events, carcass = false) {
   // en descendant, la pile DESCEND AVEC LUI (sinon le passager tombe à part, décolle d'une fraction de pixel et n'est plus porté
   // pendant ce tick : mesuré, il prenait 12 px de retard sur l'arc et finissait au bord, son centre hors du porteur)
   if (dy * g > 0) for (const r of above.slice().sort((a, b) => (g > 0 ? b.y - a.y : a.y + a.h - (b.y + b.h)) || a.id - b.id)) {
-    // FIL : une carcasse portée qui a un fil ne descend pas au-delà de ce fil
-    moveY(r, r.tie !== undefined ? tetherDy(state, level, r, dy) : dy, collectSolids(level, state, state.carcasses.includes(r) ? LAYER.CARCASS : LAYER.ROBOT, r));
+    // FIL : un passager qui a un fil (carcasse retenue, ou robot vivant : 20/12/2026) ne descend pas au-delà de ce fil
+    moveY(r, tetherDy(state, level, r, dy), collectSolids(level, state, state.carcasses.includes(r) ? LAYER.CARCASS : LAYER.ROBOT, r));
   }
   // 4. vitesse = déplacement réel, amorti
   robot.vx = damp(dx);

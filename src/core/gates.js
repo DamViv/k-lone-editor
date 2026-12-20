@@ -14,6 +14,7 @@ import { startDissolve, destroyCarcass } from "./carcasses.js";
 import { ridersOn, riderTower } from "./load.js";
 import { idleToCarcass } from "./squad.js";
 import { afterGravityChange } from "./invert.js";
+import { tetherDx, tetherDy } from "./tether.js";
 
 /** Durée du transit d'un INVERSEUR (ticks) : 0,67 s. */
 export const TRANSIT_TICKS = 40;
@@ -136,6 +137,44 @@ function settlePile(state, level, robot, riders, ax, ay, fx, fy, events) {
   return kept.filter(([b]) => !dropped.has(b));                      // (un corps posé sur deux appuis peut tomber avec l'un d'eux)
 }
 
+/**
+ * BOUT DE LA PILE (option A, docs/ETUDE-GRAVITE-PILE.md §2.1) : de combien la pile dépasse le robot du côté où il va.
+ * Vers le plafond (`up`) : du haut de la pile à sa tête ; vers le sol : de ses pieds au bas de la pile. 0 sans passager.
+ * @param {{h:number}} robot
+ * @param {Array} riders [corps, dx, dy] (dy = écart vertical au robot)
+ * @param {boolean} up
+ * @returns {number}
+ */
+export function pileReach(robot, riders, up) {
+  let reach = 0;
+  for (const [b, , dy] of riders) reach = Math.max(reach, up ? -dy : dy + b.h - robot.h);
+  return reach;
+}
+/**
+ * INVERSEUR AVEC UNE PILE (option A, 20/12/2026) : la pile monte la colonne EN BLOC (décalages gardés) ; le corps le plus loin du
+ * sol touche le plafond, le robot arrive décalé d'autant. Un corps qui ne tient pas (et ce qu'il porte) reste à l'entrée, puis
+ * l'arrivée est RECALCULÉE avec la pile restante (au plus une fois par corps, ordre fixe). Rien n'est détruit ici : renvoie
+ * l'arrivée, les passagers gardés et les corps laissés ; la place du robot est vérifiée par l'appelant.
+ */
+function planInverterPile(state, level, def, robot, riders) {
+  const up = def.gate.dir === "UP", dropped = new Set();
+  for (;;) {
+    const kept = riders.filter(([b]) => !dropped.has(b)), skip = new Set(kept.map((r) => r[0]));
+    const base = inverterArrival(def, robot.w, robot.h), reach = pileReach(robot, kept, up);
+    const arr = { x: base.x, y: up ? base.y + reach : base.y - reach };
+    const bad = kept.find(([b, dx, dy]) => !freeExcept(state, level, { x: arr.x + dx, y: arr.y + dy, w: b.w, h: b.h }, skip));
+    if (!bad) return { arr, kept, dropped };
+    for (const d of [bad[0], ...riderTower(state, bad[0])]) if (riders.some((r) => r[0] === d)) dropped.add(d);
+  }
+}
+/** Les corps laissés à l'ENTRÉE (là où ils sont) : un robot devient une carcasse, une carcasse portée disparaît. */
+function dropAtEntry(state, level, bodies, events) {
+  for (const b of bodies) {
+    if (state.carcasses.includes(b)) destroyCarcass(state, b, "PORTAL", events);
+    else idleToCarcass(state, level, b, "PORTAL", events);
+  }
+}
+
 function tryRobot(state, level, events) {
   const robot = state.robot;
   if (state.gateLock) { if (!overlapsAnyPad(level, robot)) state.gateLock = false; return; }
@@ -151,7 +190,12 @@ function tryRobot(state, level, events) {
       if (state.gravityDir === g.gravity) continue;                   // déjà dans le bon sens : rien à inverser
       arr = inverterArrival(def, robot.w, robot.h); newGravity = g.gravity;
     }
-    if (!isFree(state, level, { x: arr.x, y: arr.y, w: robot.w, h: robot.h }, null, false)) {
+    // PLUSIEURS ROBOTS, inverseur : la pile monte en bloc (option A) ; place du robot vérifiée sans compter ses passagers gardés
+    const plan = g.kind === "INVERTER" && state.others ? planInverterPile(state, level, def, robot, pileOf(state, robot).map((b) => [b, b.x - robot.x, b.y - robot.y])) : null;
+    if (plan) arr = plan.arr;
+    const robotFits = plan ? freeExcept(state, level, { x: arr.x, y: arr.y, w: robot.w, h: robot.h }, new Set(plan.kept.map((r) => r[0])))
+      : isFree(state, level, { x: arr.x, y: arr.y, w: robot.w, h: robot.h }, null, false);
+    if (!robotFits) {
       if (state.tick - (state.gateBlockedTick === undefined ? -1e9 : state.gateBlockedTick) >= BLOCKED_REPEAT_TICKS) {
         state.gateBlockedTick = state.tick;
         events.push({ type: "gateBlocked", tick: state.tick, id: def.id, x: robot.x, y: robot.y, w: robot.w, h: robot.h });
@@ -160,19 +204,38 @@ function tryRobot(state, level, events) {
     }
     const duration = g.kind === "PORTAL" ? PORTAL_TRANSIT_TICKS : TRANSIT_TICKS;
     state.transit = { kind: g.kind, from: i, to, start: state.tick, end: state.tick + duration, fx: robot.x, fy: robot.y, cx: centerX(def.rect) - robot.w / 2, tx: arr.x, ty: arr.y, gravity: newGravity };
-    if (state.others) {
-      // PLUSIEURS ROBOTS : la PILE passe avec lui (portail : décalages fixes, G4 ; inverseur : retournée autour de lui) ; qui ne
-      // tiendrait pas à l'arrivée reste au départ (carcasse, ou disparaît)
-      const turn = g.kind === "INVERTER";
-      const riders = pileOf(state, robot).map((b) => { const dy = b.y - robot.y; return [b, b.x - robot.x, dy, turn ? robot.h - dy - b.h : dy]; });
+    if (plan) {
+      // inverseur : la pile garde sa forme (dy1 = dy0) ; les corps laissés deviennent carcasses à l'entrée (ou disparaissent)
+      dropAtEntry(state, level, [...plan.dropped], events);
+      // la pile arrive IMMOBILE, comme le robot : vitesse portée (inertie des passagers) oubliée
+      for (const [b] of plan.kept) { delete b.cv; delete b.slip; }
+      if (plan.kept.length) state.transit.riders = plan.kept.map(([b, dx, dy]) => [b.id, dx, dy, dy]);
+    } else if (state.others) {
+      // PLUSIEURS ROBOTS, portail : la PILE passe avec lui à décalages fixes (G4) ; qui ne tiendrait pas à l'arrivée reste au
+      // départ (carcasse, ou disparaît)
+      const riders = pileOf(state, robot).map((b) => { const dy = b.y - robot.y; return [b, b.x - robot.x, dy, dy]; });
       const kept = settlePile(state, level, robot, riders, arr.x, arr.y, robot.x, robot.y, events);
       if (kept.length) state.transit.riders = kept.map(([b, dx, dy0, dy1]) => [b.id, dx, dy0, dy1]);
-      if (!turn) { state.transit.vx = robot.vx; state.transit.vy = robot.vy; }   // portail : vitesse gardée (rendue à la sortie)
+      state.transit.vx = robot.vx; state.transit.vy = robot.vy;   // portail : vitesse gardée (rendue à la sortie)
     }
     robot.vx = 0; robot.vy = 0;
     events.push({ type: "gateEnter", tick: state.tick, kind: g.kind, id: def.id, x: robot.x, y: robot.y, w: robot.w, h: robot.h });
     return;
   }
+}
+
+/**
+ * FIL ET INVERSEUR (20/12/2026) : pas (dx, dy) du passage permis par le fil au robot ET à chacun de ses passagers (arrêt net, même
+ * règle que le mur de fil : tetherDx / tetherDy), le plus court l'emporte. `cut` : un fil est au bout, la montée s'arrête là.
+ */
+function tetherTransitStep(state, level, robot, riders, dx, dy) {
+  const bodies = [robot, ...(riders || []).map(([id]) => bodyById(state, id)).filter(Boolean)];
+  let ax = dx, ay = dy;
+  for (const b of bodies) { const d = tetherDx(state, level, b, ax, false); if (Math.abs(d) < Math.abs(ax)) ax = d; }
+  for (const b of bodies) b.x += ax;                                 // le pas vertical se mesure après l'horizontal
+  for (const b of bodies) { const d = tetherDy(state, level, b, ay); if (Math.abs(d) < Math.abs(ay)) ay = d; }
+  for (const b of bodies) b.x -= ax;
+  return { dx: ax, dy: ay, cut: ax !== dx || ay !== dy };
 }
 
 function advanceTransit(state, level, events) {
@@ -183,15 +246,23 @@ function advanceTransit(state, level, events) {
     const e = smooth(p);
     // PLUSIEURS ROBOTS (19/12/2026) : trajet en ENTIERS (règle des positions entières : un robot en veille qui le touche n'hérite
     // d'aucune fraction), arrondi symétrique (le trajet retourné est le miroir exact) ; un seul robot : trajet d'avant, inchangé
-    if (state.others) { robot.x = tr.fx + roundSym((tr.tx - tr.fx) * e); robot.y = tr.fy + roundSym((tr.ty - tr.fy) * e); }
+    if (state.others) {
+      let nx = tr.fx + roundSym((tr.tx - tr.fx) * e), ny = tr.fy + roundSym((tr.ty - tr.fy) * e);
+      if (level.tether) {
+        // FIL : la montée s'arrête au bout du fil (robot ou passager) ; le retournement a lieu À CET ENDROIT, dès ce tick
+        const st = tetherTransitStep(state, level, robot, tr.riders, nx - robot.x, ny - robot.y);
+        nx = robot.x + st.dx; ny = robot.y + st.dy;
+        if (st.cut) { tr.tx = nx; tr.ty = ny; tr.end = state.tick; }
+      }
+      robot.x = nx; robot.y = ny;
+    }
     else { robot.x = tr.fx + (tr.tx - tr.fx) * e; robot.y = tr.fy + (tr.ty - tr.fy) * e; }
   }
   else if (p >= 0.5) { robot.x = tr.tx; robot.y = tr.ty; }
   else if (state.others) robot.x = tr.fx + roundSym((tr.cx - tr.fx) * smooth(Math.min(1, p / 0.2)));   // plusieurs robots : en entiers (G4)
   else robot.x = tr.fx + (tr.cx - tr.fx) * smooth(Math.min(1, p / 0.2));            // portail : il glisse doucement jusqu'au CENTRE de la pastille, où les anneaux l'entourent
-  if (tr.riders) {                                                   // la pile suit le robot (inverseur : elle se retourne autour de lui)
-    const e = tr.kind === "INVERTER" ? smooth(p) : 0;
-    for (const [id, dx, dy0, dy1] of tr.riders) { const b = bodyById(state, id); if (b) { b.x = robot.x + dx; b.y = robot.y + dy0 + roundSym((dy1 - dy0) * e); } }
+  if (tr.riders) {                                                   // la pile suit le robot à écart fixe (inverseur : en bloc, option A)
+    for (const [id, dx, dy0] of tr.riders) { const b = bodyById(state, id); if (b) { b.x = robot.x + dx; b.y = robot.y + dy0; } }
   }
   if (state.tick < tr.end) return;
   // arrivée : l'endroit est-il toujours libre ? (un cadavre a pu s'y poser pendant le transit)

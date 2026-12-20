@@ -23,9 +23,11 @@ function jsFiles(dir) {
   return out;
 }
 /** Imports relatifs d'un fichier (statiques, dynamiques, export … from), résolus en chemins absolus. */
-function importsOf(file) {
-  const src = fs.readFileSync(file, "utf8"), out = [];
-  for (const m of src.matchAll(/(?:\bfrom\s*|\bimport\s*\(\s*|\bimport\s+)["']([^"']+)["']/g)) if (m[1].startsWith(".")) out.push(path.resolve(path.dirname(file), m[1]));
+function importsOf(file) { return importsIn(fs.readFileSync(file, "utf8"), path.dirname(file)); }
+/** Imports relatifs d'un texte source situé dans le dossier `dir`, résolus en chemins absolus. */
+function importsIn(src, dir) {
+  const out = [];
+  for (const m of src.matchAll(/(?:\bfrom\s*|\bimport\s*\(\s*|\bimport\s+)["']([^"']+)["']/g)) if (m[1].startsWith(".")) out.push(path.resolve(dir, m[1]));
   return out;
 }
 const inside = (p, dir) => { const r = path.relative(dir, p); return !!r && !r.startsWith("..") && !path.isAbsolute(r); };
@@ -34,10 +36,9 @@ test("aucun fichier de src/ n'importe editor/ (éditeur PC) ni tools/ : l'APK ne
   const bad = [];
   for (const f of jsFiles(at("src"))) for (const i of importsOf(f)) if (inside(i, at("editor")) || inside(i, at("tools"))) bad.push(`${path.relative(ROOT, f)} → ${path.relative(ROOT, i)}`);
   assert.deepEqual(bad, []);
-  // Le test voit le défaut : un import vers editor/ est bien reconnu.
-  const probe = at("src", "editor", "core", "__sonde__.js");
-  fs.writeFileSync(probe, 'import "../../../editor/main.js";\n');
-  try { assert.ok(importsOf(probe).some((i) => inside(i, at("editor")))); } finally { fs.rmSync(probe); }
+  // Le test voit le défaut : un import vers editor/ est bien reconnu. Sonde EN MÉMOIRE, comme si elle était dans src/editor/core/
+  // (20/12/2026 : plus de fichier écrit dans le dépôt, qu'une autre suite lancée en même temps pouvait voir ou effacer)
+  assert.ok(importsIn('import "../../../editor/main.js";\n', at("src", "editor", "core")).some((i) => inside(i, at("editor"))));
 });
 
 test("cœur commun src/editor/core/ : pur (n'importe que src/core et lui-même ; ni DOM, ni temps réel, ni hasard)", () => {

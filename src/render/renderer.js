@@ -48,6 +48,9 @@ const MARK_COLOR = "#eafcff", SLEEP_COLOR = "#8fd6ea"; // chevron du robot contr
  * @param {{createCanvas?: (w:number,h:number)=>any}} [opts]
  */
 export function createRenderer(ctx, opts = {}) {
+  // ÉCRANS DU JEU (victoire « NIVEAU TERMINÉ » et ses boutons, menu des niveaux) : dessinés par défaut ; l'ESSAI de l'éditeur PC
+  // (editor/play.js) les coupe (gameScreens: false), il a son propre panneau. Les indications de jeu restent.
+  const gameScreens = opts.gameScreens !== false;
   const createCanvas = opts.createCanvas || ((w, h) => {
     const c = document.createElement("canvas");
     c.width = w; c.height = h;
@@ -1859,9 +1862,9 @@ export function createRenderer(ctx, opts = {}) {
       if (state.phase === "WAITING") drawWaiting(state, level, now);
       drawToast();
       drawFreeTag();
-      if (state.phase === "WON") drawWin(state);
+      if (state.phase === "WON" && gameScreens) drawWin(state);
     }
-    drawMenu();
+    if (gameScreens) drawMenu();
     if (overlays.screen) overlays.screen(ctx);
   }
   return {
@@ -1947,7 +1950,7 @@ export function createRenderer(ctx, opts = {}) {
     minimapToWorld(level, x, y, w, h) { return mapToWorld(miniFrame(level, w, h), x, y); },
     /** Loupe ou cible du bandeau sous le doigt ? "zoom" | "recenter" | null */
     hitWin(u, p, w) {
-      return u.phase === "WON" ? hitWinAt(winInfo.hasNext, p, w) : null;
+      return gameScreens && u.phase === "WON" ? hitWinAt(winInfo.hasNext, p, w) : null;
     },
     toast(u, p = 1.8) {
       ((toastText = u), (toastT = p));
