@@ -1,0 +1,40 @@
+{
+  "id": "lab-01",
+  "name": "Laboratoire",
+  "version": 1,
+  "width": 1280,
+  "seed": 2,
+  "entry": { "x": 80, "y": 600 },
+  "exit": { "x": 1200, "y": 40, "w": 40, "h": 80 },
+  "terrain": [
+    { "x": 0,    "y": 0,   "w": 20,   "h": 720 },
+    { "x": 1260, "y": 0,   "w": 20,   "h": 720 },
+    { "x": 0,    "y": 640, "w": 1280, "h": 80 },
+    { "x": 0,    "y": 0,   "w": 1280, "h": 40 }
+  ],
+  "traps": [
+    { "id": "laser1", "type": "LASER", "rect": { "x": 340, "y": 580, "w": 12, "h": 60 }, "params": { "warnTicks": 20 } },
+    { "id": "gflip",  "type": "GRAVITY_FLIP" }
+  ],
+  "triggers": [
+    { "id": "tLaser", "rect": { "x": 200,  "y": 560, "w": 12, "h": 80  }, "trapIds": ["laser1"] },
+    { "id": "tGrav",  "rect": { "x": 1000, "y": 300, "w": 20, "h": 260 }, "trapIds": ["gflip"] }
+  ],
+  "purgeZones": [
+    { "id": "purge1", "rect": { "x": 480, "y": 560, "w": 200, "h": 80 }, "dissolveDelayTicks": 48 }
+  ],
+  "cleaners": [
+    {
+      "id": "janitor1", "behavior": "JANITOR",
+      "home": { "x": 780, "y": 600 },
+      "speed": 1.2, "detectionRadius": 260, "cleanDurationTicks": 150,
+      "targetPriority": "CARCASS_ONLY", "activation": { "type": "ALWAYS" }
+    }
+  ],
+  "gravityEvents": [],
+  "tags": ["lab", "laser", "purge", "janitor", "gravity"],
+  "difficulty": 3,
+  "sacrificesRequired": 0,
+  "maxDurationS": 30,
+  "declaredSolution": [[2,4],[6,8],[2,24],[6,12],[2,16],[0,8],[4,8],[6,4],[2,24],[6,12],[2,24],[6,12],[2,24],[6,12],[2,24],[6,12],[2,24],[6,12],[2,9],[1,39],[5,4],[1,18]]
+}

@@ -1,0 +1,27 @@
+# Dépendances et fichiers générés
+node_modules/
+dist/
+test.log
+*.log
+
+# Secrets de signature Android : ne JAMAIS les versionner
+keystore.properties
+*.jks
+*.keystore
+
+# Secrets et réglages locaux
+.env
+.env.*
+.claude/settings.local.json
+
+# Éditeurs / système
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+
+# Captures des contrôles sur émulateur (tools/android-smoke.mjs)
+captures/
+
+# Éditeur PC construit (npm run editor:build)
+dist-editor/

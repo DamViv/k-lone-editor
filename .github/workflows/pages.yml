@@ -1,0 +1,66 @@
+# Workflow GitHub Pages du dépôt PUBLIC k-lone-editor : construit l'ÉDITEUR seul et le publie.
+#
+# Ce fichier vit dans le dépôt PRIVÉ sous tools/public-mirror/pages.yml, JAMAIS sous .github/workflows/ :
+# là il se déclencherait dans le dépôt privé (tools/public-mirror.mjs échoue s'il y trouve un workflow Pages).
+# Le miroir le copie dans .github/workflows/pages.yml du dépôt public.
+#
+# Réglage à faire une fois dans le dépôt public : Settings > Pages > Source « GitHub Actions ».
+# Aucun secret : le déploiement utilise le jeton automatique, limité par les permissions ci-dessous.
+# Pas de déclenchement sur pull_request : la pull request d'un inconnu ne construit ni ne publie rien.
+
+name: Pages (éditeur)
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+# Une seule publication à la fois ; une publication commencée va jusqu'au bout.
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Dépendances
+        run: npm ci
+
+      # Bloquant : on ne publie rien si un test échoue.
+      - name: Tests
+        run: npm test
+
+      # Une seule page, dist-editor/index.html (JS et CSS intégrés, base relative « ./ »),
+      # contrôlée à la fin par tools/check-dist.mjs editor dist-editor.
+      - name: Construire l'éditeur
+        run: npm run editor:build
+
+      - uses: actions/configure-pages@v5
+
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: dist-editor
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v4

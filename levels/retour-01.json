@@ -1,0 +1,38 @@
+{
+  "id": "retour-01",
+  "name": "Aller-retour",
+  "version": 1,
+  "width": 1280,
+  "seed": 16,
+  "entry": {"x": 80, "y": 600},
+  "exit": {"x": 1200, "y": 620, "w": 30, "h": 80},
+  "roster": ["RUNNER", "ATTRACTOR"],
+  "startChassis": "ATTRACTOR",
+  "terrain": [
+    {"x": 0, "y": 0, "w": 20, "h": 720},
+    {"x": 1260, "y": 0, "w": 20, "h": 720},
+    {"x": 20, "y": 0, "w": 1240, "h": 100},
+    {"x": 20, "y": 640, "w": 480, "h": 80},
+    {"x": 120, "y": 550, "w": 100, "h": 20},
+    {"x": 690, "y": 700, "w": 570, "h": 20}
+  ],
+  "traps": [
+    {"id": "gate", "type": "DOOR", "rect": {"x": 1100, "y": 100, "w": 20, "h": 600}, "params": {"powerMode": "ALL"}}
+  ],
+  "triggers": [],
+  "plates": [
+    {"id": "plateA", "rect": {"x": 155, "y": 544, "w": 30, "h": 6}, "trapIds": ["gate"]},
+    {"id": "plateB", "rect": {"x": 820, "y": 694, "w": 30, "h": 6}, "trapIds": ["gate"]}
+  ],
+  "checkpoints": [
+    {"id": "cp1", "rect": {"x": 700, "y": 100, "w": 12, "h": 600}, "spawn": {"x": 710, "y": 660}}
+  ],
+  "purgeZones": [],
+  "cleaners": [],
+  "gravityEvents": [],
+  "tags": ["imprimantes", "retour-en-arriere", "planeur"],
+  "difficulty": 4,
+  "sacrificesRequired": 2,
+  "maxDurationS": 40,
+  "declaredSolution": [[2,152],[6,4],[2,99],[8,1],[544,1],[0,35],[2,4],[4,8],[0,4],[2,13],[8,1],[1024,1],[0,35],[2,4],[6,4],[2,32],[6,4],[2,24],[6,4],[2,24],[6,4],[2,32],[6,4],[2,2]]
+}

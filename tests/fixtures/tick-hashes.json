@@ -1,0 +1,227 @@
+{
+ "alarme-01": {
+  "ticks": 548,
+  "phase": "WON",
+  "digest": 1395904712
+ },
+ "bascule-01": {
+  "ticks": 312,
+  "phase": "WON",
+  "digest": 3699399136
+ },
+ "chaine-01": {
+  "ticks": 658,
+  "phase": "WON",
+  "digest": 2847883133
+ },
+ "chaine-02": {
+  "ticks": 714,
+  "phase": "WON",
+  "digest": 4056370178
+ },
+ "chaine-03": {
+  "ticks": 994,
+  "phase": "WON",
+  "digest": 3032796129
+ },
+ "chaine-04": {
+  "ticks": 949,
+  "phase": "WON",
+  "digest": 1862567939
+ },
+ "chaine-05": {
+  "ticks": 978,
+  "phase": "WON",
+  "digest": 3636381273
+ },
+ "cles-01": {
+  "ticks": 592,
+  "phase": "WON",
+  "digest": 3220544801
+ },
+ "demo-01": {
+  "ticks": 633,
+  "phase": "WON",
+  "digest": 768148259
+ },
+ "equilibre-01": {
+  "ticks": 677,
+  "phase": "WON",
+  "digest": 849518239
+ },
+ "escalier-01": {
+  "ticks": 731,
+  "phase": "WON",
+  "digest": 3274129912
+ },
+ "essai-boucle-01": {
+  "ticks": 157,
+  "phase": "WON",
+  "digest": 2738648955
+ },
+ "essai-duo-01": {
+  "ticks": 229,
+  "phase": "WON",
+  "digest": 1812803178
+ },
+ "essai-duo-02": {
+  "ticks": 332,
+  "phase": "WON",
+  "digest": 1433666933
+ },
+ "essai-fil-01": {
+  "ticks": 69,
+  "phase": "WON",
+  "digest": 1093158091
+ },
+ "essai-fil-02": {
+  "ticks": 104,
+  "phase": "WON",
+  "digest": 3438338582
+ },
+ "essai-gardien-01": {
+  "ticks": 605,
+  "phase": "WON",
+  "digest": 1329436628
+ },
+ "essai-leviers-01": {
+  "ticks": 183,
+  "phase": "WON",
+  "digest": 3075415248
+ },
+ "essai-marche-01": {
+  "ticks": 294,
+  "phase": "WON",
+  "digest": 3475271726
+ },
+ "essai-porte-01": {
+  "ticks": 206,
+  "phase": "WON",
+  "digest": 2705585893
+ },
+ "essai-station-01": {
+  "ticks": 221,
+  "phase": "WON",
+  "digest": 2119880113
+ },
+ "essai-station-02": {
+  "ticks": 461,
+  "phase": "WON",
+  "digest": 672542378
+ },
+ "essai-station-03": {
+  "ticks": 461,
+  "phase": "WON",
+  "digest": 2996963985
+ },
+ "essai-station-04": {
+  "ticks": 146,
+  "phase": "WON",
+  "digest": 355896136
+ },
+ "essai-station-05": {
+  "ticks": 132,
+  "phase": "WON",
+  "digest": 4011310090
+ },
+ "faisceau-01": {
+  "ticks": 312,
+  "phase": "WON",
+  "digest": 2095060736
+ },
+ "finale-01": {
+  "ticks": 626,
+  "phase": "WON",
+  "digest": 286777203
+ },
+ "interrupteur-01": {
+  "ticks": 326,
+  "phase": "WON",
+  "digest": 2807914496
+ },
+ "lab-01": {
+  "ticks": 334,
+  "phase": "WON",
+  "digest": 2500183974
+ },
+ "laserbas-01": {
+  "ticks": 608,
+  "phase": "WON",
+  "digest": 645980132
+ },
+ "marchepied-01": {
+  "ticks": 505,
+  "phase": "WON",
+  "digest": 3877702717
+ },
+ "mvp-01": {
+  "ticks": 374,
+  "phase": "WON",
+  "digest": 3349344369
+ },
+ "party-01": {
+  "ticks": 706,
+  "phase": "WON",
+  "digest": 3848480404
+ },
+ "plafond-01": {
+  "ticks": 400,
+  "phase": "WON",
+  "digest": 2124918960
+ },
+ "plaque-01": {
+  "ticks": 411,
+  "phase": "WON",
+  "digest": 1098721502
+ },
+ "pluie-01": {
+  "ticks": 514,
+  "phase": "WON",
+  "digest": 2988162970
+ },
+ "pointes-01": {
+  "ticks": 668,
+  "phase": "WON",
+  "digest": 1837941835
+ },
+ "pont-01": {
+  "ticks": 566,
+  "phase": "WON",
+  "digest": 3649800325
+ },
+ "portail-01": {
+  "ticks": 219,
+  "phase": "WON",
+  "digest": 505820399
+ },
+ "relais-01": {
+  "ticks": 856,
+  "phase": "WON",
+  "digest": 3806104607
+ },
+ "retour-01": {
+  "ticks": 496,
+  "phase": "WON",
+  "digest": 4108202985
+ },
+ "sensunique-01": {
+  "ticks": 462,
+  "phase": "WON",
+  "digest": 3779583497
+ },
+ "trappe-01": {
+  "ticks": 312,
+  "phase": "WON",
+  "digest": 595204007
+ },
+ "trio-01": {
+  "ticks": 719,
+  "phase": "WON",
+  "digest": 2693388123
+ },
+ "verrou-01": {
+  "ticks": 320,
+  "phase": "WON",
+  "digest": 3510302939
+ }
+}

@@ -1,0 +1,53 @@
+{
+  "id": "trio-01",
+  "name": "Trio d'ouvriers",
+  "version": 1,
+  "width": 1280,
+  "seed": 5,
+  "roster": ["RUNNER", "VACUUM", "ATTRACTOR"],
+  "startChassis": "RUNNER",
+  "maxCarcasses": 3,
+  "entry": { "x": 60, "y": 600 },
+  "exit": { "x": 1226, "y": 620, "w": 30, "h": 80 },
+  "terrain": [
+    { "x": 0,    "y": 0,   "w": 20,   "h": 720 },
+    { "x": 1260, "y": 0,   "w": 20,   "h": 720 },
+    { "x": 20,   "y": 0,   "w": 1240, "h": 100 },
+    { "x": 20,   "y": 640, "w": 760,  "h": 80 },
+    { "x": 970,  "y": 700, "w": 290,  "h": 20 },
+    { "x": 170,  "y": 550, "w": 100,  "h": 20 },
+    { "x": 420,  "y": 570, "w": 240,  "h": 48 }
+  ],
+  "plates": [
+    { "id": "plateA", "rect": { "x": 205,  "y": 544, "w": 30, "h": 6 }, "trapIds": ["gate"] },
+    { "id": "plateB", "rect": { "x": 510,  "y": 634, "w": 40, "h": 6 }, "trapIds": ["gate"] },
+    { "id": "plateC", "rect": { "x": 1040, "y": 694, "w": 30, "h": 6 }, "trapIds": ["gate"] }
+  ],
+  "traps": [
+    { "id": "laser1", "type": "LASER", "rect": { "x": 1085, "y": 100, "w": 12, "h": 600 }, "params": { "emitter": "TOP", "always": true } },
+    { "id": "laser2", "type": "LASER", "rect": { "x": 1125, "y": 100, "w": 12, "h": 600 }, "params": { "emitter": "TOP", "always": true } },
+    { "id": "laser3", "type": "LASER", "rect": { "x": 1165, "y": 100, "w": 12, "h": 600 }, "params": { "emitter": "TOP", "always": true } },
+    { "id": "gate", "type": "DOOR", "rect": { "x": 1200, "y": 100, "w": 20, "h": 600 }, "params": { "powerMode": "ALL" } }
+  ],
+  "triggers": [],
+  "checkpoints": [
+    { "id": "cp1", "rect": { "x": 680, "y": 100, "w": 20, "h": 540 }, "spawn": { "x": 710, "y": 600 } },
+    { "id": "cp2", "rect": { "x": 972, "y": 100, "w": 20, "h": 600 }, "spawn": { "x": 975, "y": 660 } }
+  ],
+  "purgeZones": [],
+  "cleaners": [
+    {
+      "id": "janitor1", "behavior": "JANITOR",
+      "home": { "x": 1100, "y": 640 },
+      "speed": 1.75, "detectionRadius": 280, "cleanDurationTicks": 300,
+      "targetPriority": "CARCASS_ONLY", "spawnSafeRadius": 0,
+      "activation": { "type": "ALWAYS" }
+    }
+  ],
+  "gravityEvents": [],
+  "tags": ["trio", "wall-e", "vacuum", "tunnel", "glide", "lure", "quota3"],
+  "difficulty": 4,
+  "sacrificesRequired": 3,
+  "maxDurationS": 30,
+  "declaredSolution": [[2,4],[6,8],[2,23],[8,1],[64,1],[0,35],[2,142],[8,1],[128,1],[0,35],[2,116],[6,4],[4,4],[0,4],[2,136],[0,4],[2,4],[6,4],[2,80],[0,3],[8,1],[32,1],[0,35],[2,4],[6,4],[2,24],[6,4],[2,28],[6,4],[2,4]]
+}

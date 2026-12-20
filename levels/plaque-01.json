@@ -1,0 +1,31 @@
+{
+  "id": "plaque-01",
+  "name": "La plaque",
+  "version": 1,
+  "width": 1280,
+  "seed": 12,
+  "entry": {"x": 80, "y": 600},
+  "exit": {"x": 1180, "y": 560, "w": 40, "h": 80},
+  "terrain": [
+    {"x": 0, "y": 0, "w": 20, "h": 720},
+    {"x": 1260, "y": 0, "w": 20, "h": 720},
+    {"x": 20, "y": 0, "w": 1240, "h": 100},
+    {"x": 20, "y": 640, "w": 1240, "h": 80}
+  ],
+  "traps": [
+    {"id": "door", "type": "DOOR", "rect": {"x": 700, "y": 100, "w": 20, "h": 540}, "params": {"powerMode": "ANY"}}
+  ],
+  "triggers": [],
+  "plates": [
+    {"id": "p1", "rect": {"x": 320, "y": 634, "w": 40, "h": 6}, "trapIds": ["door"]}
+  ],
+  "checkpoints": [],
+  "purgeZones": [],
+  "cleaners": [],
+  "gravityEvents": [],
+  "tags": ["tutoriel", "plaque", "porte"],
+  "difficulty": 1,
+  "sacrificesRequired": 1,
+  "maxDurationS": 40,
+  "declaredSolution": [[2,62],[8,1],[0,36],[2,4],[6,4],[2,24],[6,4],[2,24],[6,4],[2,24],[6,4],[2,24],[6,4],[2,24],[6,4],[2,24],[6,4],[2,24],[6,4],[2,24],[6,4],[2,24],[6,4],[2,24],[6,4],[2,24]]
+}

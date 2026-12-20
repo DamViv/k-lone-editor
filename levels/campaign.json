@@ -1,0 +1,64 @@
+{
+  "comment": "Ordre de la campagne. Chaque chapitre repart d'une difficulté faible : la difficulté ne redescend jamais À L'INTÉRIEUR d'un chapitre. Un niveau = un fichier levels/<id>.json ; pour en ajouter un, déposez le fichier et ajoutez son id ici.",
+  "order": [
+    "marchepied-01",
+    "plaque-01",
+    "escalier-01",
+    "mvp-01",
+    "pointes-01",
+    "lab-01",
+    "laserbas-01",
+    "demo-01",
+    "retour-01",
+    "trio-01",
+    "party-01",
+    "interrupteur-01",
+    "faisceau-01",
+    "trappe-01",
+    "portail-01",
+    "plafond-01",
+    "verrou-01",
+    "sensunique-01",
+    "cles-01",
+    "bascule-01",
+    "alarme-01",
+    "chaine-01",
+    "pluie-01",
+    "relais-01",
+    "pont-01",
+    "equilibre-01",
+    "chaine-02",
+    "chaine-03",
+    "chaine-04",
+    "chaine-05",
+    "finale-01",
+    "essai-porte-01",
+    "essai-marche-01",
+    "essai-gardien-01",
+    "essai-leviers-01",
+    "essai-duo-01",
+    "essai-station-01",
+    "essai-station-04",
+    "essai-duo-02",
+    "essai-station-02",
+    "essai-station-03",
+    "essai-station-05",
+    "essai-boucle-01",
+    "essai-fil-01",
+    "essai-fil-02", "essai-gravite-01", "essai-gravite-02"
+  ],
+  "chapters": [
+    {
+      "title": "Les bases",
+      "first": "marchepied-01"
+    },
+    {
+      "title": "Mécanismes",
+      "first": "interrupteur-01"
+    },
+    {
+      "title": "Essais",
+      "first": "essai-porte-01"
+    }
+  ]
+}

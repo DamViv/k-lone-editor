@@ -1,0 +1,9 @@
+K-LONE : droits et licence
+
+1. Le code source de ce dépôt est sous licence PolyForm Noncommercial 1.0.0 : voir le fichier LICENSE.
+
+2. Les niveaux (dossier levels/), le nom « K-LONE » et ses visuels (icône, écran de démarrage) restent réservés à l'auteur. Ils ne sont fournis que pour faire tourner et tester le jeu, et ne sont pas couverts par la licence du code.
+
+3. Les niveaux créés par un utilisateur avec l'éditeur lui appartiennent.
+
+4. L'auteur ne prend pas de contributions de code de tiers (pull requests de code).

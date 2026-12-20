@@ -1,0 +1,33 @@
+{
+  "name": "k-lone",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Prototype de jeu 2D Cyberpunk/Néon : la mort est une ressource périssable.",
+  "scripts": {
+    "dev": "vite",
+    "build": "vite build && node tools/check-dist.mjs app dist",
+    "editor": "vite --open /editor.html",
+    "editor:build": "vite build --config vite.editor.config.js && node tools/check-dist.mjs editor dist-editor",
+    "preview": "vite preview",
+    "test": "node --test",
+    "android:sync": "vite build && node tools/check-dist.mjs app dist && cap sync android",
+    "android:open": "cap open android",
+    "apk:debug": "npm run android:sync && node tools/android-gradle.mjs assembleDebug",
+    "apk:release": "npm run android:sync && node tools/android-gradle.mjs assembleRelease",
+    "aab:release": "npm run android:sync && node tools/android-gradle.mjs bundleRelease"
+  },
+  "devDependencies": {
+    "@capacitor/cli": "^8.6.0",
+    "vite": "^5.4.0"
+  },
+  "dependencies": {
+    "@capacitor/android": "^8.6.0",
+    "@capacitor/app": "^8.1.2",
+    "@capacitor/core": "^8.6.0",
+    "@capacitor/preferences": "^8.0.1"
+  },
+  "engines": {
+    "node": ">=22"
+  }
+}

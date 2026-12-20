@@ -1,0 +1,10 @@
+{
+  "appId": "com.klone.game",
+  "appName": "K-LONE",
+  "webDir": "dist",
+  "backgroundColor": "#05060a",
+  "android": {
+    "backgroundColor": "#05060a",
+    "allowMixedContent": false
+  }
+}

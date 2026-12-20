@@ -1,0 +1,204 @@
+{
+  "id": "essai-gravite-02",
+  "name": "Pile et plafond",
+  "version": 1,
+  "width": 960,
+  "seed": 20,
+  "maxCarcasses": 3,
+  "entry": {
+    "x": 60,
+    "y": 600
+  },
+  "roster": [
+    "SHIELD"
+  ],
+  "team": {
+    "mode": "FREE",
+    "bodies": [
+      "SHIELD"
+    ]
+  },
+  "squad": [
+    {
+      "chassis": "VACUUM",
+      "x": 62,
+      "y": 552
+    }
+  ],
+  "exit": {
+    "x": 896,
+    "y": 100,
+    "w": 40,
+    "h": 80,
+    "facing": "DOWN"
+  },
+  "terrain": [
+    {
+      "x": 0,
+      "y": 0,
+      "w": 20,
+      "h": 720
+    },
+    {
+      "x": 940,
+      "y": 0,
+      "w": 20,
+      "h": 720
+    },
+    {
+      "x": 20,
+      "y": 640,
+      "w": 920,
+      "h": 80
+    },
+    {
+      "x": 20,
+      "y": 0,
+      "w": 920,
+      "h": 100
+    },
+    {
+      "x": 380,
+      "y": 100,
+      "w": 20,
+      "h": 540
+    },
+    {
+      "x": 680,
+      "y": 340,
+      "w": 60,
+      "h": 300
+    }
+  ],
+  "traps": [
+    {
+      "id": "A",
+      "type": "PORTAL",
+      "rect": {
+        "x": 200,
+        "y": 632,
+        "w": 44,
+        "h": 8
+      },
+      "params": {
+        "pair": "B",
+        "oneWay": true
+      }
+    },
+    {
+      "id": "B",
+      "type": "PORTAL",
+      "rect": {
+        "x": 460,
+        "y": 632,
+        "w": 44,
+        "h": 8
+      },
+      "params": {}
+    },
+    {
+      "id": "I",
+      "type": "INVERTER",
+      "rect": {
+        "x": 580,
+        "y": 632,
+        "w": 44,
+        "h": 8
+      },
+      "params": {}
+    },
+    {
+      "id": "D",
+      "type": "DOOR",
+      "rect": {
+        "x": 860,
+        "y": 100,
+        "w": 20,
+        "h": 240
+      },
+      "params": {}
+    }
+  ],
+  "triggers": [],
+  "plates": [
+    {
+      "id": "P",
+      "rect": {
+        "x": 760,
+        "y": 100,
+        "w": 40,
+        "h": 6
+      },
+      "facing": "DOWN",
+      "links": [
+        {
+          "id": "D",
+          "mode": "HOLD"
+        }
+      ]
+    }
+  ],
+  "checkpoints": [],
+  "purgeZones": [],
+  "cleaners": [],
+  "gravityEvents": [],
+  "tags": [
+    "essai",
+    "gravite",
+    "inverseur",
+    "portail",
+    "pile",
+    "plaque",
+    "porte"
+  ],
+  "difficulty": 4,
+  "sacrificesRequired": 0,
+  "maxDurationS": 60,
+  "designNotes": "Démonstration (20/12/2026) : portail et inverseur avec une pile à plusieurs robots. Le BLINDÉ porte un ASPIRATEUR : portail par-dessus le mur (la pile passe), inverseur (la pile se retourne autour de lui), bloc au sol infranchissable, au plafond l'ASPIRATEUR descend et tient la plaque, le BLINDÉ passe la porte. En gravité inversée, ◀ et ▶ sont échangés. Solution écrite par tools/author-gravite2.mjs.",
+  "declaredSolution": [
+    [
+      2,
+      208
+    ],
+    [
+      0,
+      1
+    ],
+    [
+      1,
+      99
+    ],
+    [
+      0,
+      4
+    ],
+    [
+      16,
+      1
+    ],
+    [
+      0,
+      1
+    ],
+    [
+      2,
+      12
+    ],
+    [
+      0,
+      20
+    ],
+    [
+      16,
+      1
+    ],
+    [
+      0,
+      1
+    ],
+    [
+      1,
+      42
+    ]
+  ]
+}

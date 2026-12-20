@@ -1,0 +1,252 @@
+{
+  "id": "demo-01",
+  "name": "Chaîne de montage",
+  "version": 1,
+  "width": 1280,
+  "seed": 3,
+  "entry": {
+    "x": 60,
+    "y": 600
+  },
+  "exit": {
+    "x": 1200,
+    "y": 560,
+    "w": 40,
+    "h": 80
+  },
+  "terrain": [
+    {
+      "x": 0,
+      "y": 0,
+      "w": 20,
+      "h": 720
+    },
+    {
+      "x": 1260,
+      "y": 0,
+      "w": 20,
+      "h": 720
+    },
+    {
+      "x": 20,
+      "y": 0,
+      "w": 1240,
+      "h": 100
+    },
+    {
+      "x": 20,
+      "y": 640,
+      "w": 180,
+      "h": 80
+    },
+    {
+      "x": 200,
+      "y": 680,
+      "w": 30,
+      "h": 40
+    },
+    {
+      "x": 230,
+      "y": 640,
+      "w": 690,
+      "h": 80
+    },
+    {
+      "x": 920,
+      "y": 700,
+      "w": 100,
+      "h": 20
+    },
+    {
+      "x": 1020,
+      "y": 640,
+      "w": 240,
+      "h": 80
+    },
+    {
+      "x": 724,
+      "y": 600,
+      "w": 20,
+      "h": 40
+    }
+  ],
+  "plates": [
+    {
+      "id": "plate1",
+      "rect": {
+        "x": 200,
+        "y": 674,
+        "w": 30,
+        "h": 6
+      },
+      "trapIds": [
+        "door1"
+      ]
+    }
+  ],
+  "traps": [
+    {
+      "id": "door1",
+      "type": "DOOR",
+      "rect": {
+        "x": 340,
+        "y": 100,
+        "w": 20,
+        "h": 540
+      }
+    },
+    {
+      "id": "pulse1",
+      "type": "LASER",
+      "rect": {
+        "x": 470,
+        "y": 100,
+        "w": 12,
+        "h": 540
+      },
+      "params": {
+        "emitter": "TOP",
+        "pulse": {
+          "period": 180,
+          "on": 70,
+          "offset": 0,
+          "warnTicks": 25
+        }
+      }
+    },
+    {
+      "id": "pulse2",
+      "type": "LASER",
+      "rect": {
+        "x": 560,
+        "y": 100,
+        "w": 12,
+        "h": 540
+      },
+      "params": {
+        "emitter": "TOP",
+        "pulse": {
+          "period": 180,
+          "on": 70,
+          "offset": 90,
+          "warnTicks": 25
+        }
+      }
+    },
+    {
+      "id": "floorLaser",
+      "type": "LASER",
+      "rect": {
+        "x": 698,
+        "y": 100,
+        "w": 12,
+        "h": 540
+      },
+      "params": {
+        "emitter": "BOTTOM",
+        "warnTicks": 20
+      }
+    },
+    {
+      "id": "spikesD",
+      "type": "SPIKES",
+      "rect": {
+        "x": 920,
+        "y": 680,
+        "w": 100,
+        "h": 20
+      }
+    }
+  ],
+  "triggers": [
+    {
+      "id": "tFloorLaser",
+      "rect": {
+        "x": 590,
+        "y": 560,
+        "w": 10,
+        "h": 80
+      },
+      "trapIds": [
+        "floorLaser"
+      ]
+    }
+  ],
+  "checkpoints": [
+    {
+      "id": "cp1",
+      "rect": {
+        "x": 380,
+        "y": 100,
+        "w": 20,
+        "h": 540
+      },
+      "spawn": {
+        "x": 410,
+        "y": 600
+      }
+    },
+    {
+      "id": "cp2",
+      "rect": {
+        "x": 760,
+        "y": 100,
+        "w": 20,
+        "h": 540
+      },
+      "spawn": {
+        "x": 790,
+        "y": 600
+      }
+    }
+  ],
+  "purgeZones": [],
+  "cleaners": [
+    {
+      "id": "janitor1",
+      "behavior": "JANITOR",
+      "home": {
+        "x": 300,
+        "y": 590
+      },
+      "speed": 1.75,
+      "detectionRadius": 280,
+      "cleanDurationTicks": 130,
+      "targetPriority": "CARCASS_ONLY",
+      "spawnSafeRadius": 0,
+      "activation": {
+        "type": "ALWAYS"
+      }
+    },
+    {
+      "id": "warden1",
+      "behavior": "WARDEN",
+      "home": {
+        "x": 1120,
+        "y": 470
+      },
+      "speed": 2.1,
+      "detectionRadius": 330,
+      "cleanDurationTicks": 480,
+      "targetPriority": "CARCASS_FIRST",
+      "spawnSafeRadius": 150,
+      "activation": {
+        "type": "ALWAYS"
+      }
+    }
+  ],
+  "gravityEvents": [],
+  "tags": [
+    "plate",
+    "door",
+    "pulse-laser",
+    "shield",
+    "warden",
+    "bait",
+    "checkpoint"
+  ],
+  "difficulty": 4,
+  "sacrificesRequired": 1,
+  "maxDurationS": 30,
+  "declaredSolution": [[2,40],[0,8],[8,1],[0,36],[2,4],[6,4],[2,24],[6,4],[2,24],[6,4],[2,24],[6,8],[2,12],[0,16],[4,8],[0,24],[4,4],[0,4],[2,16],[6,8],[2,4],[0,20],[4,12],[0,28],[4,4],[6,4],[2,24],[6,4],[2,36],[6,4],[2,32],[6,4],[2,28],[5,4],[2,4],[1,4],[2,4],[1,8],[2,4],[6,4],[5,4],[2,4],[1,4],[2,4],[1,8],[2,4],[4,4],[6,4],[5,4],[2,4],[1,4],[2,4],[1,4],[0,4],[1,4],[2,32],[6,4],[2,24]]
+}

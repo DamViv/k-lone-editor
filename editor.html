@@ -1,0 +1,51 @@
+<!doctype html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>K-LONE · Éditeur PC</title>
+  <link rel="stylesheet" href="./editor/style.css" />
+</head>
+<body>
+  <!-- ÉDITEUR PC (docs/ETUDE-EDITEUR.md §7) : servi par `npm run editor` (avec écriture dans levels/perso/) ou construit
+       par `npm run editor:build` (dist-editor/, sans serveur). Jamais dans l'APK. Étape 1a : socle, sans édition. -->
+  <header>
+    <h1>K-LONE · Éditeur PC</h1>
+    <p class="sub">Étape 1a : socle (ouvrir, enregistrer, état du niveau). L'édition arrive à l'étape 1b.</p>
+  </header>
+  <p id="mode" class="banner"></p>
+  <p class="banner note">Monde : hauteur <b>720 px seulement</b> (limite du moteur), largeur <b>1 280 px au minimum</b>.</p>
+  <nav class="toolbar">
+    <button id="btn-new" type="button">Nouveau</button>
+    <button id="btn-open" type="button">Ouvrir un fichier…</button>
+    <input id="file-input" type="file" accept=".json,.txt,application/json,text/plain" hidden />
+    <button id="btn-paste" type="button">Coller un texte…</button>
+    <button id="btn-save" type="button">Enregistrer</button>
+    <button id="btn-copy" type="button">Copier le texte</button>
+  </nav>
+  <section id="paste-box" class="panel" hidden>
+    <label for="paste-text">Collez le texte d'un niveau :</label>
+    <textarea id="paste-text" rows="8" spellcheck="false"></textarea>
+    <div class="row"><button id="paste-ok" type="button">Ouvrir ce texte</button> <button id="paste-cancel" type="button">Annuler</button></div>
+  </section>
+  <p id="message" class="message" role="status" aria-live="polite"></p>
+  <main>
+    <section class="panel" aria-labelledby="h-current">
+      <h2 id="h-current">Niveau en cours (brouillon de la page)</h2>
+      <dl id="current"></dl>
+      <div id="status" class="status"></div>
+      <ul id="errors" class="errors"></ul>
+    </section>
+    <section id="perso" class="panel" aria-labelledby="h-perso" hidden>
+      <h2 id="h-perso">Niveaux de levels/perso/</h2>
+      <button id="btn-refresh" type="button">Actualiser</button>
+      <ul id="perso-list" class="list"></ul>
+    </section>
+    <section class="panel wide" aria-labelledby="h-text">
+      <h2 id="h-text">Texte du niveau (format du jeu, importable sur le téléphone)</h2>
+      <pre id="preview" tabindex="0"></pre>
+    </section>
+  </main>
+  <script type="module" src="./editor/main.js"></script>
+</body>
+</html>
