@@ -396,9 +396,10 @@ test("réglages : corps proposés (ordre standard, au moins un), corps de dépar
   m.setRoster(["VACUUM"]);
   assert.equal(m.doc.startChassis, "VACUUM", "le corps de départ suit si l'ancien n'est plus proposé");
   assert.equal(m.setStartChassis("SHIELD"), false);
-  m.setMaxCarcasses(9); assert.equal(m.doc.maxCarcasses, 5);
+  m.setMaxCarcasses(9); assert.equal(m.doc.maxCarcasses, 9, "1 à 12, comme le chargeur (chantier C)");
+  m.setMaxCarcasses(13); assert.equal(m.doc.maxCarcasses, 12);
   m.setMaxCarcasses(0); assert.equal(m.doc.maxCarcasses, 1);
-  m.setName("  Un nom vraiment beaucoup trop long pour une carte  "); assert.ok(m.doc.name.length <= 22);
+  m.setName("  Un nom vraiment beaucoup trop long pour une carte du menu, bien plus que 40  "); assert.equal(m.doc.name.length, 40, "40 caractères au plus (NAME_MAX, cœur commun)");
   m.setName("   "); assert.equal(m.doc.name, "Mon niveau");
   m.setDifficulty(99); assert.equal(m.doc.difficulty, 5);
   assert.ok(loads(m.doc));

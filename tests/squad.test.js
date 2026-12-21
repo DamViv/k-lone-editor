@@ -28,7 +28,7 @@ test("squad : aucun niveau existant (hors essais à plusieurs robots) n'a `squad
   for (const id of campaign.order) {
     if (id === "essai-duo-01" || id === "essai-duo-02" || id === "essai-boucle-01" || id === "essai-gravite-02") continue;   // essais à plusieurs robots (boucle : squad + loops ; gravite-02 : squad, inverseur, portail)
     const lv = buildLevel(raw(id));
-    if (lv.stations) { assert.ok(id.startsWith("essai-station-") || id.startsWith("essai-fil-") || id.startsWith("essai-gravite-"), `${id} : seuls les essais ont des stations`); continue; }   // robots multiples par stations
+    if (lv.stations) { assert.ok(id.startsWith("essai-station-") || id.startsWith("essai-fil-") || id.startsWith("essai-gravite-") || id.startsWith("essai-local-"), `${id} : seuls les essais ont des stations`); continue; }   // robots multiples par stations
     assert.equal("squad" in lv, false, id);
     assert.equal("others" in createGame(lv), false, id);
     assert.equal("others" in replay(lv, lv.meta.declaredSolution).state, false, id);

@@ -10,6 +10,12 @@ import { buildLevel } from "../core/loader.js";
 import { ROBOT_W, ROBOT_H, px } from "../core/constants.js";
 import { CHASSIS } from "../core/chassis.js";
 import { LINK_MODES, DEFAULT_START_ON, padRests } from "../core/loader.js";
+import { NAME_MAX } from "./core/io.js";
+import { CARCASSES_MIN, CARCASSES_MAX } from "./core/options.js";
+import { rosterOf } from "./core/robots.js";
+
+/** Listes que l'éditeur suppose présentes : ajoutées VIDES si absentes (le jeu les lit pareil ; même règle que le collage, custom.js). */
+const PHONE_LISTS = ["terrain", "traps", "triggers", "plates", "checkpoints", "purgeZones", "cleaners", "gravityEvents"];
 
 /** Pas de la grille d'accrochage (px). */
 export const GRID = 10;
@@ -65,6 +71,8 @@ const INITIAL_WORDS = { DOOR: ["OUVERTE", "FERMÉE"], LASER: ["ALLUMÉ", "ÉTEIN
  */
 export function normalizeDoc(doc) {
   if (doc.team) delete doc.startChassis;
+  for (const k of PHONE_LISTS) if (!Array.isArray(doc[k])) doc[k] = [];
+  for (const t of doc.traps) if (!t.params || typeof t.params !== "object") t.params = {};    // le chargeur lit « pas de params » comme {}
   for (const p of doc.plates || []) {
     if (!Array.isArray(p.links)) p.links = (p.trapIds || (p.trap ? [p.trap] : [])).map((id) => ({ id, mode: "HOLD" }));
     p.links = p.links.map((l) => ({ id: l.id, mode: LINK_MODES.includes(l.mode) ? l.mode : "HOLD" }));
@@ -128,7 +136,7 @@ function nextId(list, prefix) {
 export function boundsOf(doc, sel) {
   if (!sel) return null;
   const { kind, index } = sel;
-  if (kind === "entry") return { x: doc.entry.x, y: doc.entry.y, w: ROBOT_W / 16, h: ROBOT_H / 16 };
+  if (kind === "entry") return doc.entry && { x: doc.entry.x, y: doc.entry.y, w: ROBOT_W / 16, h: ROBOT_H / 16 };
   if (kind === "exit") return { ...doc.exit };
   if (kind === "terrain") return doc.terrain[index] ? { ...doc.terrain[index] } : null;
   if (kind === "trap") { const t = doc.traps[index]; return t && t.rect ? { ...t.rect } : null; }
@@ -202,6 +210,19 @@ export function createEditorModel(initialDoc) {
     canRedo: () => redoStack.length > 0,
     undo() { if (!undoStack.length) return false; redoStack.push(doc); doc = undoStack.pop(); bump(); return true; },
     redo() { if (!redoStack.length) return false; undoStack.push(doc); doc = redoStack.pop(); bump(); return true; },
+    /**
+     * Applique une opération du CŒUR COMMUN (src/editor/core/, la même que l'éditeur PC) : fn(doc) renvoie un nouveau document,
+     * ou lève une erreur dont le message dit pourquoi c'est refusé. Rien ne change si le document rendu est le même.
+     * @param {(doc:Object)=>Object} fn
+     * @param {boolean} [keepSolution] true : réglage décoratif (nom, difficulté), la validation reste.
+     * @returns {{ok:true}|{ok:false, error:string}}
+     */
+    apply(fn, keepSolution = false) {
+      let next;
+      try { next = fn(doc); } catch (e) { return { ok: false, error: e && e.message ? e.message : String(e) }; }
+      if (next !== doc) commit(clone(next), keepSolution);
+      return { ok: true };
+    },
 
     // ------------------------------------------------------------------ AJOUTS ------------------------------------------------------------------
     /** Ajoute un bloc de terrain. @returns {{kind,index}} la sélection du nouveau bloc */
@@ -547,7 +568,7 @@ export function createEditorModel(initialDoc) {
     },
 
     // ------------------------------------------------------------------ RÉGLAGES DU NIVEAU ------------------------------------------------------------------
-    setName(name) { const n = clone(doc); n.name = String(name).trim().slice(0, 22) || "Mon niveau"; commit(n, true); },          // décoratif : la validation reste
+    setName(name) { const n = clone(doc); n.name = String(name).trim().slice(0, NAME_MAX) || "Mon niveau"; commit(n, true); },          // décoratif : la validation reste
     setDifficulty(d) { const n = clone(doc); n.difficulty = Math.max(1, Math.min(5, d | 0)); commit(n, true); },                // décoratif : la validation reste
     /**
      * Choisit les corps proposés (1 à 4, dans l'ordre standard) et le corps de départ.
@@ -566,8 +587,8 @@ export function createEditorModel(initialDoc) {
       return true;
     },
     /** Corps de départ ; refusé sur un niveau à équipe finie (le départ y est le premier robot de l'équipe). */
-    setStartChassis(k) { if (doc.team || !doc.roster.includes(k)) return false; const n = clone(doc); n.startChassis = k; commit(n); return true; },
-    setMaxCarcasses(v) { const n = clone(doc); n.maxCarcasses = Math.max(1, Math.min(5, v | 0)); commit(n); },
+    setStartChassis(k) { if (doc.team || !rosterOf(doc).includes(k)) return false; const n = clone(doc); n.startChassis = k; commit(n); return true; },
+    setMaxCarcasses(v) { const n = clone(doc); n.maxCarcasses = Math.max(CARCASSES_MIN, Math.min(CARCASSES_MAX, v | 0)); commit(n); },
 
     // ------------------------------------------------------------------ VALIDATION ------------------------------------------------------------------
     /**

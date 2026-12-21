@@ -13,7 +13,7 @@
 //    Fil de TOUTE carcasse (complément du 17/12/2026) : une carcasse posée a un fil gris DÉTENDU qui PEND (même courbe que le fil
 //    vivant, posée sur les blocs, sans perles), tendu et droit au bout du fil.
 
-import { ropePath, ropeRoute } from "../core/tether.js";
+import { ropePath, ropeRoute, tetherLength, stationTether } from "../core/tether.js";
 
 const S = 1 / 16;
 
@@ -69,7 +69,7 @@ export function ropeView(state, level, b) {
   const route = ropeRoute(state, level, b);                 // fil RÉEL du moteur (V2a : coins enroulés compris)
   if (!route) return null;
   const len = route.len, mid = route.path.slice(1);          // coins enroulés…, centre du robot
-  const Lmax = level.tether.length, look = ropeLook(len, Lmax, !!(b.hung || b.swing));   // V2b : fil tendu pendant le balancement aussi
+  const Lmax = tetherLength(state, level, b), look = ropeLook(len, Lmax, !!(b.hung || b.swing));   // V2b : fil tendu pendant le balancement aussi
   const slack = Math.max(0, (Lmax * ROPE.slackPct) / 100 - len) * S;
   const g = spoolGeometry(level, b.tie !== undefined ? b.tie : state.stations.findIndex((s) => s.robot === b.id));   // carcasse retenue : sa station
   // dessin : de la bobine au PREMIER point du fil réel (plus court chemin, souvent droit), puis les coins enroulés et le robot
@@ -246,3 +246,11 @@ export function spoolGeometry(level, i) {
 
 /** FIL : phrase d'aide affichée au début d'un niveau à fil (app.js). */
 export const TETHER_INTRO = "Fil : chaque robot reste relié à sa station";
+/** Fil par station : phrase d'aide quand certaines stations n'ont pas de fil (seules celles à bobine en ont un). */
+export const TETHER_INTRO_MIXED = "Fil : un robot d'une station à bobine reste relié à elle ; les autres sont libres";
+/**
+ * Phrase d'aide du début d'un niveau à fil : toutes les stations ont un fil, ou seulement certaines.
+ * @param {Object} level
+ * @returns {string}
+ */
+export const tetherIntro = (level) => (level.stations.every((s, i) => stationTether(level, i) !== null) ? TETHER_INTRO : TETHER_INTRO_MIXED);

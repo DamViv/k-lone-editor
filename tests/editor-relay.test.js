@@ -46,7 +46,7 @@ async function mutantRelay(name, from, to) {
 
 // Chaque attaque : [nom, requête à partir d'une demande conforme, motif du garde-fou, remplacement qui le retire].
 const ATTACKS = [
-  ["depuis le réseau", (b) => okSave(b, { remote: "192.168.1.20" }), 'if (!LOOPBACK.has(req.remote)) return', "if (false) return", 403],
+  ["depuis le réseau", (b) => okSave(b, { remote: "192.168.1.20" }), 'if (!LOOPBACK.has(req.remote)) return refuse(403, "Écriture', 'if (false) return refuse(403, "Écriture', 403],
   ["Host étranger", (b) => okSave(b, { headers: { host: "evil.example:5173", origin: "http://evil.example:5173" } }), "if (!LOCAL_HOSTS.has(hostname)) return", "if (false) return", 403],
   ["Origin d'un autre site", (b) => okSave(b, { headers: { origin: "http://evil.example" } }), "if (h.origin !== `http://${host}`) return", "if (false) return", 403],
   ["Origin absent", (b) => okSave(b, { headers: { origin: undefined } }), "if (h.origin !== `http://${host}`) return", "if (false) return", 403],
@@ -286,4 +286,17 @@ test("relais branché sur un vrai serveur HTTP (127.0.0.1) : écriture, corps tr
     assert.equal(passed, 1);
     assert.deepEqual(files(dir), ["perso-essai-01.json"]);
   } finally { server.close(); }
+});
+
+// VOIR SUR TÉLÉPHONE (étape 5, 21/12/2026) : les adresses du PC ne sont données qu'à une demande venant de ce PC.
+test("adresses du PC (Voir sur téléphone) : depuis ce PC seulement ; défaut réintroduit (réseau accepté) vu", async () => {
+  const req = (remote) => ({ method: "GET", url: `${RELAY_PREFIX}/address`, remote, headers: {} });
+  const extra = { addresses: () => ["192.168.1.10"] };
+  const r = make(real, freshDir(), extra);
+  const here = r.handle(req("127.0.0.1"));
+  assert.equal(here.status, 200); assert.deepEqual(here.json.addresses, ["192.168.1.10"]);
+  assert.equal(r.handle(req("192.168.1.20")).status, 403, "depuis le réseau : refusé");
+  assert.equal(r.handle({ ...req("127.0.0.1"), method: "POST" }).status, 405);
+  const m = await mutantRelay("adresses-reseau", `if (!LOOPBACK.has(req.remote)) return refuse(403, "Adresses du PC`, `if (false) return refuse(403, "Adresses du PC`);
+  assert.equal(make(m, freshDir(), extra).handle(req("192.168.1.20")).status, 200, "le défaut donnerait les adresses au réseau");
 });

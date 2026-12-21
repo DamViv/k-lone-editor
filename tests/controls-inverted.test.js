@@ -11,7 +11,7 @@ const [L, R] = [1, 2];
 const WALLS = [{ x: 0, y: 0, w: 20, h: 720 }, { x: 1260, y: 0, w: 20, h: 720 }, { x: 20, y: 640, w: 1240, h: 80 }, { x: 20, y: 0, w: 1240, h: 100 }];
 const EMPTY = { traps: [], triggers: [], plates: [], checkpoints: [], purgeZones: [], cleaners: [], gravityEvents: [] };
 const room = (x = {}) => ({ id: "commandes", width: 1280, seed: 1, maxCarcasses: 3, entry: { x: 600, y: 600 }, exit: { x: 1180, y: 560, w: 40, h: 80 }, terrain: WALLS, ...EMPTY, ...x });
-const NO_SWAP = ["game.js", "  if (state.gravityDir < 0) input = swapLeftRight(input);", ""];
+const NO_SWAP = ["game.js", "  if (dirOf(state, state.robot) < 0) input = swapLeftRight(input);", ""];
 
 /** Déplacement horizontal (px) du robot contrôlé après `inputs`, et le sens de la gravité à la fin. */
 function moved(E, json, inputs) {

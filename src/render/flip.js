@@ -4,6 +4,7 @@
 // sous une transformation miroir du canvas : chaque élément se retrouve exactement du côté libre (vers le nouveau « haut »).
 // Lecture seule : rien n'est écrit dans l'état ; la copie est refaite à chaque image.
 import { LOGICAL_H, ROBOT_H } from "../core/constants.js";
+import { dirOf } from "../core/sense.js";
 
 const H16 = LOGICAL_H * 16;
 
@@ -59,9 +60,37 @@ export function flipLevel(level) {
  * @param {(state:Object, level:Object) => void} draw
  */
 export function inGravityFrame(ctx, state, level, draw) {
+  if (mixedSenses(state)) {                                              // SENS PAR CORPS : deux passes, chaque corps dans le repère de SON sens
+    draw(sensePart(state, false), level, false);
+    ctx.save(); ctx.translate(0, LOGICAL_H); ctx.scale(1, -1);
+    try { draw(flipState(sensePart(state, true)), flipLevel(level), true); } finally { ctx.restore(); }
+    return;
+  }
   if (!upsideDown(state)) { draw(state, level, false); return; }
   ctx.save(); ctx.translate(0, LOGICAL_H); ctx.scale(1, -1);
   try { draw(flipState(state), flipLevel(level), true); } finally { ctx.restore(); }   // 3e argument : dessin retourné (textes, « Zzz »)
+}
+
+/**
+ * SENS PAR CORPS (inverseur local, stations au plafond) : un corps au moins porte `inv` ? (sinon le dessin d'avant, inchangé)
+ * @param {Object} state
+ * @returns {boolean}
+ */
+export function mixedSenses(state) {
+  if (!state || !state.others) return false;
+  return [state.robot, ...state.others, ...state.carcasses].some((b) => b && b.inv);
+}
+
+/**
+ * Copie de l'état réduite aux corps « tête en bas » (`up` vrai : leur sens est vers le plafond) ou « tête en haut ». Les repères
+ * (chevron, « Zzz ») d'un corps ne voient que les corps de son sens : deux corps opposés ne se portent jamais.
+ * @param {Object} state
+ * @param {boolean} up
+ * @returns {Object}
+ */
+export function sensePart(state, up) {
+  const keep = (b) => !!b && (dirOf(state, b) < 0) === up;
+  return { ...state, robot: keep(state.robot) ? state.robot : null, others: state.others.filter(keep), carcasses: state.carcasses.filter(keep) };
 }
 
 // (21/12/2026) PLUS AUCUN BANDEAU d'annonce du retournement (inverseur ou GRAVITY_FLIP tiré par un Nettoyeur) : choix de

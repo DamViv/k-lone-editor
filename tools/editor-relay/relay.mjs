@@ -148,6 +148,11 @@ export function createRelay(opts) {
       return read(id);
     }
     if (url === `${RELAY_PREFIX}/save`) return req.method === "POST" ? save(req) : refuse(405, "Méthode non permise.");
+    if (url === `${RELAY_PREFIX}/address`) {                           // VOIR SUR TÉLÉPHONE (étape 5) : adresses IPv4 du PC, lues depuis ce PC seulement
+      if (req.method !== "GET") return refuse(405, "Méthode non permise.");
+      if (!LOOPBACK.has(req.remote)) return refuse(403, "Adresses du PC : seulement depuis ce PC.");
+      return reply(200, { ok: true, addresses: opts.addresses ? opts.addresses() : [] });
+    }
     return refuse(404, "Adresse inconnue du relais.");
   }
 

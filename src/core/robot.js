@@ -12,6 +12,7 @@ import { pushMoveX } from "./carcasses.js";
 import { getChassis } from "./chassis.js";
 import { loadOf, loadedFlight, liftRiders } from "./load.js";
 import { tetherDx, tetherDy, tieCarcass } from "./tether.js";
+import { dirOf } from "./sense.js";
 import { startSwing, stepSwing, swingLanded } from "./swing.js";
 import {
   GRAVITY, GRAVITY_FALL, JUMP_CUT_SPEED, MAX_FALL_SPEED, COYOTE_TICKS, JUMP_BUFFER_TICKS, FALL_MARGIN,
@@ -90,8 +91,8 @@ export function stepRobot(state, level, input, events) {
   if (jumpHeld && !robot.prevJump) robot.jumpBufferTicks = JUMP_BUFFER_TICKS;
   // Saut variable : relâcher le bouton PENDANT LA MONTÉE coupe l'élan (une seule fois, au relâchement).
   // On réutilise prevJump : aucun nouveau champ d'état.
-  if (!jumpHeld && robot.prevJump && robot.vy * state.gravityDir < -cutV) {
-    robot.vy = -state.gravityDir * cutV;
+  if (!jumpHeld && robot.prevJump && robot.vy * dirOf(state, robot) < -cutV) {
+    robot.vy = -dirOf(state, robot) * cutV;
   }
   robot.prevJump = jumpHeld;
 
@@ -99,7 +100,7 @@ export function stepRobot(state, level, input, events) {
   const canJump = robot.onGround || robot.coyoteTicks > 0;
   if (robot.jumpBufferTicks > 0 && canJump && jumpV > 0) {             // charge trop lourde (vitesse 0) : pas de saut
     // "Haut" = à l'opposé de la gravité : le saut s'adapte tout seul à la gravité inversée.
-    robot.vy = -state.gravityDir * jumpV;
+    robot.vy = -dirOf(state, robot) * jumpV;
     robot.jumpBufferTicks = 0;
     robot.coyoteTicks = 0;   // pas de double saut
     robot.onGround = false;
@@ -110,14 +111,14 @@ export function stepRobot(state, level, input, events) {
   if (robot.onGround) robot.coyoteTicks = COYOTE_TICKS;
   else if (robot.coyoteTicks > 0) robot.coyoteTicks--;
 
-  // 4. Physique (gravité normale ou inversée selon state.gravityDir).
+  // 4. Physique (gravité normale ou inversée : sens du robot, sense.js).
   // Gravité, puis X (avec POUSSÉE des carcasses), puis Y (même ordre fixe qu'integrateBody).
   // Gravité asymétrique : douce à la montée (hauteur du saut inchangée), plus forte à la descente (le robot ne flotte pas).
-  const rising = robot.vy * state.gravityDir < 0;
-  robot.vy += (rising ? GRAVITY : GRAVITY_FALL) * state.gravityDir;
+  const rising = robot.vy * dirOf(state, robot) < 0;
+  robot.vy += (rising ? GRAVITY : GRAVITY_FALL) * dirOf(state, robot);
   // Vitesse de chute plafonnée DANS LE SENS DE LA GRAVITÉ seulement (un saut n'est jamais bridé) :
   // un maxFall très petit = le robot PLANE.
-  if (robot.vy * state.gravityDir > maxFall) robot.vy = state.gravityDir * maxFall;
+  if (robot.vy * dirOf(state, robot) > maxFall) robot.vy = dirOf(state, robot) * maxFall;
   // FIL (niveaux à `tether` seulement) : le pas est limité AVANT le mouvement, donc avant le portage ; au sol, la marche ralentit.
   const dx = level.tether ? tetherDx(state, level, robot, robot.vx, robot.onGround) : robot.vx;
   const movedX = pushMoveX(state, level, robot, LAYER.ROBOT, dx, 0, def.pushChain);
@@ -128,15 +129,15 @@ export function stepRobot(state, level, input, events) {
   // FIL : arrêt net vertical, comme contre un mur (vy remise à 0) ; sans fil, dy = vy.
   const dy = level.tether ? tetherDy(state, level, robot, robot.vy) : robot.vy;
   const held = dy !== robot.vy;
-  if (state.others && dy * state.gravityDir < 0) liftRiders(state, level, robot, dy);   // le porteur monte : ses passagers aussi
+  if (state.others && dy * dirOf(state, robot) < 0) liftRiders(state, level, robot, dy);   // le porteur monte : ses passagers aussi
   const hitY = moveY(robot, dy, solids);
   if (hitY || held) robot.vy = 0;
-  robot.onGround = isGrounded(robot, state.gravityDir, solids);
+  robot.onGround = isGrounded(robot, dirOf(state, robot), solids);
   // FIL : une CHUTE arrêtée par le fil sans appui = BALANCEMENT (V2b, swing.js), puis SUSPENDU au repos (seul ⏻ le libère ;
   // il garde ses passagers).
   if (held && vyBefore * state.gravityDir > 0 && !robot.onGround) startSwing(robot, movedX, events, state.tick);
   // Atterrissage (pour le son, la poussière, le tremblement) : on touche le sol après un vol.
-  if (hitY === state.gravityDir && !wasOnGround) {
+  if (hitY === dirOf(state, robot) && !wasOnGround) {
     events.push({ type: "landed", tick: state.tick, x: robot.x, y: robot.y, w: robot.w, h: robot.h, speed: Math.abs(vyBefore) });
   }
 }
@@ -192,6 +193,7 @@ export function convertToCarcass(state, cause, events, level = null) {
     pushable: def.pushable !== false,
     phase: "SOLID",
     phaseEndTick: -1,
+    ...(robot.inv ? { inv: true } : {}),   // SENS PAR CORPS : la carcasse garde le sens du robot mort
   };
   tieCarcass(state, level, robot, carcass);  // FIL : la carcasse garde le fil de sa station (niveaux à fil seulement)
   state.robot = null;

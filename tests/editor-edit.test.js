@@ -94,13 +94,12 @@ test("niveau à stations / boucles / vue fixe : s'ouvre, se dessine, se réenreg
     const doc = exotic(), text = M.IO.formatLevel(doc), opened = M.IO.parseLevelFile(text).doc;
     assert.equal(M.IO.formatLevel(opened), text, "réenregistré sans changement = même texte");
     const els = M.E.elementsOf(opened);
-    assert.ok(els.some((e) => e.ref.kind === "other" && e.ref.family === "triggers"), "déclencheurs dessinés (non modifiables)");
-    for (const k of ["station", "checkpoint"]) assert.ok(els.some((e) => e.ref.kind === k && e.editable), k + " dessinés et modifiables (étape 4d)");
-    assert.equal(M.E.isEditable(opened, { kind: "trap", id: "las1" }), false, "laser : non modifiable pour l'instant");
-    assert.equal(M.E.isEditable(opened, { kind: "plate", id: "det1" }), false, "détecteur : non modifiable pour l'instant");
+    for (const k of ["station", "checkpoint", "trigger"]) assert.ok(els.some((e) => e.ref.kind === k && e.editable), k + " dessinés et modifiables (étapes 4b, 4d)");
+    assert.equal(M.E.isEditable(opened, { kind: "trap", id: "las1" }), true, "laser : modifiable (étape 4c)");
+    assert.equal(M.E.isEditable(opened, { kind: "plate", id: "det1" }), true, "détecteur : modifiable (étape 4b)");
     assert.throws(() => M.E.removeRef(opened, { kind: "other", family: "stations", i: 0 }), E.EditError);
     assert.throws(() => M.E.setEntry(opened, 10, 10), /stations/);
-    assert.throws(() => M.E.removeRef(opened, { kind: "trap", id: "las1" }), E.EditError);
+    assert.throws(() => M.E.removeRef(opened, { kind: "trap", id: "las1" }), /seul piège du déclencheur/);
     // Édition d'un bloc : tout le reste est IDENTIQUE (champs inconnus, notes, liens, ordre des clés).
     const moved = M.E.moveTo(opened, { kind: "terrain", i: 1 }, 616, 500);
     const a = JSON.parse(M.IO.formatLevel(moved)), b = JSON.parse(text);

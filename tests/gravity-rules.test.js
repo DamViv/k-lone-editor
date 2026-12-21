@@ -90,17 +90,18 @@ test("règle : un seul robot, imprimante au plafond : sa carcasse tombe toujours
   const fall = (E, room) => { const { s } = run(E, room, [0, 0, 8, ...Array(25).fill(0)], false); return s.carcasses[0]; };
   assert.equal(fall(REAL, solo).y + fall(REAL, solo).h, 300 * 16, "un seul robot : la carcasse est tombée sur le sol");
   assert.equal(fall(REAL, duo).y, 80 * 16, "plusieurs robots : la carcasse reste collée au plafond (gravité du niveau)");
-  const m = await mutant("regle-carcasse-solo", [["carcasses.js", "GAME_RULES.carcassFollowsPlayerGravity || state.others ? state.gravityDir : 1", "state.gravityDir"]]);
+  const m = await mutant("regle-carcasse-solo", [["carcasses.js", "GAME_RULES.carcassFollowsPlayerGravity || state.others ? dirOf(state, c) : 1", "dirOf(state, c)"]]);
   assert.equal(fall(m, solo).y, 80 * 16, "défaut (carcasses toujours à la gravité du joueur) : le niveau à un robot changerait");
   const m2 = await mutant("regle-carcasse-duo", [site("carcasses-sens")]);
   assert.equal(fall(m2, duo).y + fall(m2, duo).h, 300 * 16, "ancien code : la carcasse d'un niveau à plusieurs robots tomberait vers le bas");
 });
 
-test("chargeur : plusieurs robots = UNE seule gravité ; station au plafond permise ; imprimantes de gravités différentes refusées", () => {
+test("chargeur : robots en veille = UNE seule gravité ; stations au sol ET au plafond permises (gravité par station, 21/12/2026) ; refusées avec le fil", () => {
   const st = (id, x, gravity) => ({ id, x, y: 80, bodies: ["RUNNER"], pre: "RUNNER", ...(gravity ? { gravity } : {}) });
   const room = (stations) => ({ ...BASE, id: "st", stations, budget: { total: 2 } });
   assert.deepEqual(REAL.buildLevel(room([st("A", 100, -1), st("B", 300, -1)])).printers.map((p) => p.gravity), [-1, -1]);
-  assert.throws(() => REAL.buildLevel(room([st("A", 100, -1), st("B", 300)])), /même gravité/);
+  assert.deepEqual(REAL.buildLevel(room([st("A", 100, -1), st("B", 300)])).printers.map((p) => p.gravity), [-1, 1], "gravité par station");
+  assert.throws(() => REAL.buildLevel({ ...room([st("A", 100, -1), st("B", 300)]), tether: { length: 400 } }), /pas encore avec le fil/);
   assert.throws(() => REAL.buildLevel(room([st("A", 100, 2)])), /gravity doit être 1/);
   const sq = { ...BASE, id: "sq", entry: { x: 100, y: 80, gravity: -1 }, squad: [{ chassis: "RUNNER", x: 400, y: 80 }],
     checkpoints: [{ id: "c", rect: { x: 300, y: 80, w: 40, h: 80 }, spawn: { x: 300, y: 600 } }] };

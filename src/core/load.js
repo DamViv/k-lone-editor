@@ -11,6 +11,7 @@
 //
 // Sans robots multiples (pas de state.others), il n'y a qu'un robot vivant : sa charge vaut toujours 0.
 
+import { dirOf } from "./sense.js";
 import { pushWeightOf } from "./carcasses.js";
 import { LOAD_SQRT_1024, MAX_FALL_SPEED } from "./constants.js";
 import { LAYER } from "./layers.js";
@@ -51,6 +52,7 @@ export function supportOf(bodies, rider, dir = 1) {
   let best = null, bestOv = 0;
   for (const b of bodies) {
     if (b === rider || (dir > 0 ? rider.y + rider.h !== b.y : rider.y !== b.y + b.h)) continue;   // gravité inversée : appui AU-DESSUS
+    if (!b.inv !== !rider.inv) continue;                   // SENS PAR CORPS : deux corps de sens opposés ne se portent jamais
     const ov = overlapX(rider, b);
     if (ov > bestOv) { best = b; bestOv = ov; }           // bodies est trié par id : à égalité, le premier (plus petit id) reste
   }
@@ -67,7 +69,7 @@ export function supportOf(bodies, rider, dir = 1) {
 export function ridersOn(state, body, bodies = loadBodies(state)) {
   // FIL : une carcasse RETENUE (figée ou qui se balance au bout de son fil) tient par son fil : elle ne pèse sur rien et n'est ni
   // portée ni soulevée. Une carcasse posée qui a un fil (`tie` seul) reste un passager ordinaire.
-  return bodies.filter((r) => r !== body && !(r.tie !== undefined && (r.hung || r.swing)) && supportOf(bodies, r, state.gravityDir) === body);
+  return bodies.filter((r) => r !== body && !(r.tie !== undefined && (r.hung || r.swing)) && supportOf(bodies, r, dirOf(state, r)) === body);
 }
 
 /**
@@ -137,7 +139,7 @@ export function isCarcass(state, b) { return state.carcasses.indexOf(b) >= 0; }
  */
 export function liftRiders(state, level, carrier, dy) {
   const tower = riderTower(state, carrier);
-  tower.sort((a, b) => (state.gravityDir > 0 ? a.y - b.y : b.y + b.h - (a.y + a.h)) || a.id - b.id);   // le plus loin du support d'abord
+  tower.sort((a, b) => (dirOf(state, carrier) > 0 ? a.y - b.y : b.y + b.h - (a.y + a.h)) || a.id - b.id);   // le plus loin du support d'abord
   // FIL : une carcasse soulevée ne monte pas au-delà de son fil (arrêt net ; le porteur s'arrêtera sous elle)
   for (const r of tower) moveY(r, r.tie !== undefined ? tetherDy(state, level, r, dy) : dy, collectSolids(level, state, isCarcass(state, r) ? LAYER.CARCASS : LAYER.ROBOT, r));
 }

@@ -145,3 +145,19 @@ test("dessin : les « Zzz » d'un niveau à l'envers se lisent à l'endroit (pas
   assert.match(src, /zStroke\(z, flipped\)/, "le renderer trace les « z » avec zStroke dans le monde retourné");
   assert.match(src, /\(s, l, flipped\) => \{ drawSquadMarkers\(s, l, now, flipped\)/);
 });
+
+// SENS PAR CORPS (21/12/2026) : un corps tête en bas (inv) se dessine dans le monde retourné, les autres à l'endroit, en deux passes.
+test("sens par corps : chaque corps est dessiné dans le repère de son sens", async () => {
+  const { inGravityFrame } = await import("../src/render/flip.js");
+  const body = (id, y, inv) => ({ id, x: 0, y, w: 256, h: 512, vy: 0, ...(inv ? { inv: true } : {}) });
+  const state = { gravityDir: 1, robot: body(1, 9000, false), others: [body(2, 640, true)], carcasses: [body(3, 9000, false)] };
+  const ctx = { scale: 0, save() {}, restore() {}, translate() {}, scale(a, b) { this.flips = (this.flips || 0) + (b < 0 ? 1 : 0); } };
+  const calls = [];
+  inGravityFrame(ctx, state, { terrain: [], exit: { x: 0, y: 0, w: 1, h: 1 }, printers: [] }, (s, l, flipped) => calls.push({ flipped, ids: [s.robot, ...s.others, ...s.carcasses].filter(Boolean).map((b) => b.id), y: s.others[0] && s.others[0].y }));
+  assert.equal(calls.length, 2, "deux passes");
+  assert.deepEqual(calls[0], { flipped: false, ids: [1, 3], y: undefined });
+  assert.equal(calls[1].flipped, true);
+  assert.deepEqual(calls[1].ids, [2]);
+  assert.equal(calls[1].y, H * 16 - 640 - 512, "le corps inversé est en miroir");
+  assert.equal(ctx.flips, 1);
+});

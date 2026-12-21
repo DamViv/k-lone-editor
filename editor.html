@@ -20,6 +20,8 @@
       <button id="btn-save" type="button">Enregistrer (Ctrl+S)</button>
       <button id="btn-copy" type="button">Copier le texte</button>
       <button id="btn-text" type="button">Voir le texte…</button>
+      <button id="btn-dir" type="button" hidden>Dossier d'enregistrement…</button>
+      <button id="btn-phone" type="button" hidden>Voir sur téléphone…</button>
     </nav>
     <p id="mode" class="mode"></p>
   </header>
@@ -69,6 +71,7 @@
     <aside class="props" id="props" aria-label="Propriétés"></aside>
   </div>
 
+  <section id="checks" class="checks" aria-label="Contrôles de design (alertes, jamais bloquantes)" aria-live="polite"></section>
   <footer class="strip">
     <span id="status" class="status"></span>
     <span id="message" class="message" role="status" aria-live="polite"></span>
@@ -93,6 +96,19 @@
     <form method="dialog">
       <h2>Texte du niveau (format du jeu, importable sur le téléphone)</h2>
       <pre id="preview" tabindex="0"></pre>
+      <div class="row"><button value="cancel">Fermer</button></div>
+    </form>
+  </dialog>
+  <dialog id="dlg-phone">
+    <form method="dialog">
+      <h2>Voir sur téléphone</h2>
+      <p>Sur le téléphone, ouvrez cette adresse :</p>
+      <p id="phone-url" class="bigurl" tabindex="0"></p>
+      <ul class="small">
+        <li>Le téléphone et ce PC sont sur le même Wi-Fi.</li>
+        <li>Le pare-feu Windows autorise Node.js sur les réseaux privés.</li>
+        <li>Le serveur de développement tourne (<code>npm run editor</code> ou <code>npm run dev</code>).</li>
+      </ul>
       <div class="row"><button value="cancel">Fermer</button></div>
     </form>
   </dialog>

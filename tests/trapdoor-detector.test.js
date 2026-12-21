@@ -7,7 +7,6 @@ import { collectTerrain } from "../src/core/physics.js";
 import { hashState } from "../src/core/state.js";
 import { px } from "../src/core/constants.js";
 import { newLevelDoc, createEditorModel, validateDoc, rotatedRect } from "../src/editor/model.js";
-import { createEditorController } from "../src/editor/controller.js";
 
 // Un sol coupé par une TRAPPE (x 500..700, épaisseur 20) au-dessus d'une fosse (sol à y=700).
 const FLOOR = [{ x: 0, y: 640, w: 500, h: 80 }, { x: 700, y: 640, w: 580, h: 80 }, { x: 500, y: 700, w: 200, h: 20 }];
@@ -181,16 +180,6 @@ test("éditeur : le DÉTECTEUR se pose sur le sol (faisceau vertical de 100 px),
   assert.ok(loads(m.doc));
   assert.ok(!validateDoc(m.doc).warnings.some((w) => /repose sur aucun bloc/.test(w)), "un détecteur n'a pas à reposer sur un bloc");
   assert.ok(validateDoc(m.doc).warnings.some((w) => /detector1 n'est relié à rien/.test(w)));
-});
-
-test("éditeur : un détecteur se relie comme un interrupteur (BASCULE par défaut), et l'outil DÉTECT. le pose au toucher", () => {
-  const model = fresh(), ctl = createEditorController(model, { toast() {} });
-  const door2 = model.addTrap("DOOR", { x: 900, y: 100, w: 20, h: 540 });
-  ctl.setTool("detector"); ctl.down(400, 640, 1); ctl.up(400, 640, 1);
-  assert.equal(model.doc.plates.length, 1);
-  assert.deepEqual(ctl.selection, { kind: "plate", index: 0 });
-  const seq = []; for (let i = 0; i < 6; i++) seq.push(model.cycleLink(0, door2.index));
-  assert.deepEqual(seq, ["TOGGLE", "SET_ON", "SET_OFF", "HOLD", "NONE", "TOGGLE"]);
 });
 
 test("DE L'ÉDITEUR AU MOTEUR : un détecteur et une trappe posés dans l'éditeur fonctionnent dans le jeu", () => {

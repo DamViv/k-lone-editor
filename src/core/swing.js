@@ -27,7 +27,7 @@
 import { LAYER } from "./layers.js";
 import { collectSolids, sweepX, moveY, isGrounded } from "./physics.js";
 import { liftRiders, ridersOn } from "./load.js";
-import { swingRoute, tetherDy } from "./tether.js";
+import { swingRoute, tetherDy, tetherLength } from "./tether.js";
 import { GRAVITY_FALL, SWING_DAMP_NUM, SWING_DAMP_DEN, SWING_REST_SUB, SWING_REST_TICKS, SWING_MAX_TICKS } from "./constants.js";
 
 /** Division entière arrondie vers zéro (le même résultat dans les deux sens : pas de dérive). */
@@ -97,7 +97,7 @@ export function swingLanded(state, level, robot) {
  * @param {boolean} [carcass=false]
  */
 export function stepSwing(state, level, robot, def, events, carcass = false) {
-  const Lmax = level.tether.length, x0 = robot.x, y0 = robot.y;
+  const Lmax = tetherLength(state, level, robot), x0 = robot.x, y0 = robot.y;
   const route0 = swingRoute(state, level, robot, x0, y0);
   if (!route0) {                                                     // plus de fil (ne devrait pas arriver) : chute normale
     delete robot.swing;

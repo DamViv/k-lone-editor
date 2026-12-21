@@ -1,7 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { newLevelDoc, createEditorModel, validateDoc, PAD_W, PAD_H } from "../src/editor/model.js";
-import { createEditorController } from "../src/editor/controller.js";
 import { buildLevel } from "../src/core/loader.js";
 import { createGame, stepGame } from "../src/core/game.js";
 import { TRANSIT_TICKS, PORTAL_TRANSIT_TICKS } from "../src/core/gates.js";
@@ -129,23 +128,6 @@ test("les portails et inverseurs se règlent comme les autres objets : état ini
   assert.equal(m.cycleLink(b.index, 0), "HOLD", "un bouton peut commander un portail");
   assert.equal(m.cycleLink(b.index, 99), null);
   assert.ok(loads(m.doc));
-});
-
-test("outils : PORTAIL et GRAVITÉ posent leur appareil au toucher ; un refus s'explique", () => {
-  const model = fresh(), toasts = [];
-  const ctl = createEditorController(model, { toast: (t) => toasts.push(t) });
-  const tap = (x, y) => { ctl.down(x, y, 1); ctl.up(x, y, 1); };
-  ctl.setTool("portal"); tap(300, 640);
-  assert.equal(model.doc.traps.filter((t) => t.type === "PORTAL").length, 2);
-  assert.ok(toasts.some((t) => /Deux portails posés/.test(t)));
-  assert.equal(ctl.tool, "select");
-  ctl.setTool("inverter"); tap(900, 640);
-  assert.equal(model.doc.traps.filter((t) => t.type === "INVERTER").length, 1);
-  const bare = createEditorModel({ ...newLevelDoc("t"), terrain: [{ x: 0, y: 640, w: 1280, h: 80 }] });
-  const c2 = createEditorController(bare, { toast: (t) => toasts.push(t) });
-  c2.setTool("inverter"); c2.down(500, 640, 1); c2.up(500, 640, 1);
-  assert.equal(bare.doc.traps.length, 0);
-  assert.ok(toasts.some((t) => /surface \(plafond\) en face/.test(t)));
 });
 
 test("DE L'ÉDITEUR AU MOTEUR : des portails posés dans l'éditeur téléportent le robot, l'inverseur retourne sa gravité, une imprimante au plafond le fait naître à l'envers", () => {

@@ -12,6 +12,7 @@
 // VUE FIXE (champ `view` d'un niveau) : la vue devient les LIMITES de la caméra, à la place des bords du monde. Au zoom de la vue
 // (le plus grand qui la montre en entier), ces limites imposent un cadrage IMMOBILE ; au-delà (loupe, pincement), la caméra suit le robot
 // sans jamais sortir de la vue. Crans de la loupe : vue fixe, x1,5, x2 (640 x 360 : x2, x3, x4). Sans view : rien ne change.
+import { surfaceToWorld } from "./coords.js";
 
 export const SCREEN_W = 1280;
 export const SCREEN_H = 720;
@@ -222,5 +223,40 @@ export function centerCameraOn(cam, wx, wy, world) {
   clampCam(cam, world);
 }
 
+// ---------------------------------------------------------------------------------------------
+// DÉPART SANS ROBOT (21/12/2026) : niveau à stations sans robot pré-imprimé. Tant qu'aucun robot n'a été imprimé, la caméra
+// montre la VUE D'ENSEMBLE (ou la vue fixe du niveau) centrée sur les stations ; le zoom et la vue libre marchent, et la vue
+// libre revient d'elle-même sur cette vue d'ensemble (FREE_RETURN_S). Au premier robot, le zoom d'avant revient en douceur
+// (lissage habituel) et la caméra glisse vers le robot. Purement visuel : la simulation n'en sait rien.
+// ---------------------------------------------------------------------------------------------
+
+/**
+ * Cible de la caméra quand le niveau n'a encore AUCUN robot : le milieu des stations (vue fixe : son centre).
+ * @param {ReturnType<typeof createCamera>} cam
+ * @param {{x:number,y:number}[]} points Centres des stations (px du monde).
+ * @returns {{x:number,y:number,facing:number,moving:boolean,overview:boolean}}
+ */
+export function emptyTarget(cam, points) {
+  if (cam.view) return { x: cam.view.x + cam.view.w / 2, y: cam.view.y + cam.view.h * 0.58, facing: 1, moving: false, overview: true };
+  const xs = points.map((p) => p.x), ys = points.map((p) => p.y);
+  const x = xs.length ? (Math.min(...xs) + Math.max(...xs)) / 2 : SCREEN_W / 2, y = ys.length ? (Math.min(...ys) + Math.max(...ys)) / 2 : cam.viewH / 2;
+  return { x, y, facing: 1, moving: false, overview: true };
+}
+
+/** Le niveau n'a aucun robot : vue d'ensemble (hors vue fixe), le zoom d'avant est gardé pour le premier robot. Une fois. */
+export function enterEmptyView(cam) {
+  if (cam.empty) return;
+  cam.empty = { zoom: cam.targetZoom };
+  if (!cam.view) cam.targetZoom = overviewZoom(cam);
+  cam.free = false; cam.gesture = false; cam.idleT = 0;
+}
+
+/** Un robot existe (ou s'imprime) : le zoom d'avant revient en douceur si le joueur n'a pas changé de zoom entre-temps. */
+export function leaveEmptyView(cam) {
+  if (!cam.empty) return;
+  if (!cam.view && Math.abs(cam.targetZoom - overviewZoom(cam)) < 1e-6) cam.targetZoom = cam.empty.zoom;
+  cam.empty = null;
+}
+
 /** Point du MONDE (px) affiché sous le point (sx, sy) de l'écran (px logiques d'écran). */
-export function screenToWorld(cam, sx, sy) { return { x: cam.x + sx / cam.zoom, y: cam.y + sy / cam.zoom }; }
+export function screenToWorld(cam, sx, sy) { return surfaceToWorld(cam, sx, sy); }        // conversion partagée (coords.js)

@@ -8,6 +8,7 @@
 // sans commandes tactiles) dans la barre.
 
 import { drawIcon } from "../render/icons.js";
+import { dirOf } from "../core/sense.js";
 import { MAX_CARCASSES, REPRINT_TICKS, TICK_RATE, TEAM_MAX } from "../core/constants.js";
 import { CONTROL_GEOM } from "./scale.js";
 import { squadRoster, SQUAD_BUTTONS, stationSlots } from "./squadui.js";
@@ -153,7 +154,7 @@ export function createTopBar(doc, parent, api, { sideParent = null } = {}) {
   function updateView(v, state, level, dpr, showRobots, showQueue) {
     text(v.deaths, "MORTS " + state.deaths);
     text(v.clock, formatClock(state.phase === "WON" && state.winTick >= 0 ? state.winTick : state.tick));
-    const inverted = state.gravityDir < 0;
+    const inverted = (state.robot ? dirOf(state, state.robot) : state.gravityDir) < 0;   // SENS PAR CORPS : celui du robot contrôlé
     v.grav.classList.toggle("hidden", !inverted);                           // la gravité ne prend de place que quand elle sert
     if (inverted) text(v.grav, "↑ GRAV.");
     v.budget.classList.toggle("hidden", !state.budget);                    // STATIONS : réserve = BATTERIE de cellules (même dessin que les piles)

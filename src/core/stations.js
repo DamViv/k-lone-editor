@@ -5,6 +5,7 @@
 // multiples (state.robot = contrôlé, state.others = en veille, ids négatifs pour les pré-imprimés en veille).
 // État (sérialisable, absent sans `stations`) : state.stations[i] = { robot: id | null, print: null | { chassis, end } },
 // state.budget = { total, per? } (ce qui RESTE).
+import { stationDir, setDir } from "./sense.js";
 import { getChassis } from "./chassis.js";
 import { ROBOT_W, ROBOT_H, REPRINT_TICKS } from "./constants.js";
 import { printerBit, selectBit } from "./input.js";
@@ -21,13 +22,15 @@ export function createStations(state, level) {
   state.stations = level.stations.map(() => ({ robot: null, print: null }));
   state.budget = level.budget.per ? { total: level.budget.total, per: { ...level.budget.per } } : { total: level.budget.total };
   const start = level.stations.findIndex((s) => s.pre !== null);
-  state.stations[start].robot = state.robot.id;
+  if (start >= 0) state.stations[start].robot = state.robot.id;        // sans pré-imprimé : aucun robot au départ (WAITING)
   state.others = [];
   let k = 0;
   level.stations.forEach((s, i) => {
     if (i === start || s.pre === null) return;
     const id = -++k;
-    state.others.push(makeBot(id, s.pre, s.spawn, state.gravityDir));
+    const dir = stationDir(state, level, i), bot = makeBot(id, s.pre, s.spawn, dir);   // GRAVITÉ PAR STATION : son propre sens
+    setDir(state, bot, dir);
+    state.others.push(bot);
     state.stations[i].robot = id;
   });
 }
@@ -233,7 +236,8 @@ export function stepStations(state, level, keys, events) {
   for (let i = 0; i < n; i++) {
     const st = state.stations[i];
     if (st.print === null || state.tick < st.print.endTick) continue;
-    const bot = makeBot(state.nextId, st.print.chassis, level.stations[i].spawn, state.gravityDir);
+    const dir = stationDir(state, level, i), bot = makeBot(state.nextId, st.print.chassis, level.stations[i].spawn, dir);   // GRAVITÉ PAR STATION
+    setDir(state, bot, dir);
     // Un robot VIVANT (d'une autre station) occupe la place : l'impression ATTEND qu'il s'en aille (jamais de robot vivant détruit).
     if ((state.robot && rectsOverlap(state.robot, bot)) || state.others.some((o) => rectsOverlap(o, bot))) {
       if (state.tick === st.print.endTick) events.push({ type: "printBlocked", tick: state.tick, station: i });

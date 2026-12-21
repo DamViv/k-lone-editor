@@ -189,7 +189,7 @@ export function keyHint(level) {
     parts.push(level && level.squad ? "E = changer de robot" : "E = changer de corps", "toucher un robot du bandeau = le choisir");
     if (level && level.printers && level.printers.length > 1) parts.push("toucher une imprimante (ou I) = choisir où imprimer");
   }
-  if (level && level.tether) parts.push("chaque robot est relié à SA station par un fil : X = libérer un robot suspendu (coûte un corps)");
+  if (level && level.tether) parts.push("un robot d'une station à bobine est relié à elle par un fil : X = libérer un robot suspendu (coûte un corps)");
   if (level && level.loops) parts.push("B = enregistrer le robot, puis B = lancer sa boucle (E saute les robots en boucle)");
   parts.push("Z / pincer = zoom", "glisser = explorer", "toucher ou glisser sur la mini-carte = y déplacer la vue", "C = recentrer", "N ou 1-9 = niveaux", "M = son", "T = boutons tactiles", "P = chemins des Nettoyeurs");
   return parts.join(" · ");

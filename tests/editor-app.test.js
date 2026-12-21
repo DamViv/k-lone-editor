@@ -23,424 +23,309 @@ function mockCtx() {
       if (p === "__log") return log;
       if (p === "__reset") return () => { log.calls = {}; log.args = {}; };
       if (p === "createRadialGradient" || p === "createLinearGradient") return () => ({ addColorStop() {} });
+      if (p === "measureText") return (t) => ({ width: String(t).length * 7 });
       if (p in target) return target[p];
       return (...a) => { log.calls[p] = (log.calls[p] || 0) + 1; (log.args[p] ||= []).push(a); };
     },
     set(_t, p, v) { target[p] = v; return true; },
   });
 }
+// Faux DOM : assez pour l'application, la fenêtre de saisie et le panneau des propriétés (src/editor/props.js, qui utilise `document`).
 class FakeEl extends EventTarget {
-  constructor(tag = "div") { super(); this.tagName = tag; this.children = []; this.style = {}; this.dataset = {}; this.className = ""; this.textContent = ""; this.value = ""; this._cls = new Set(); this.classList = { toggle: (c, f) => { (f === undefined ? !this._cls.has(c) : f) ? this._cls.add(c) : this._cls.delete(c); }, contains: (c) => this._cls.has(c) }; this.width = 0; this.height = 0; this.removed = false; }
-  appendChild(c) { this.children.push(c); return c; } setAttribute() {} setPointerCapture() {} focus() {} select() {}
+  constructor(tag = "div") {
+    super(); this.tagName = tag.toUpperCase(); this.children = []; this.style = {}; this.dataset = {}; this.attrs = {}; this.className = ""; this.textContent = ""; this.value = ""; this.innerHTML = "";
+    this._cls = new Set();
+    this.classList = { toggle: (c, f) => { (f === undefined ? !this._cls.has(c) : f) ? this._cls.add(c) : this._cls.delete(c); }, contains: (c) => this._cls.has(c), add: (c) => this._cls.add(c), remove: (c) => this._cls.delete(c) };
+    this.width = 0; this.height = 0; this.removed = false;
+  }
+  appendChild(c) { this.children.push(c); return c; }
+  append(...k) { for (const c of k) this.children.push(typeof c === "string" ? { textContent: c, children: [] } : c); }
+  replaceChildren(...k) { this.children = []; this.append(...k); }
+  setAttribute(k, v) { this.attrs[k] = String(v); } getAttribute(k) { return this.attrs[k]; } setPointerCapture() {} focus() {} select() {}
   remove() { this.removed = true; }
   getBoundingClientRect() { return { left: 0, top: 0, width: 0, height: 0 }; } getContext() { return this.ctx; }
   find(cls) { if (this.className === cls) return this; for (const c of this.children) { const f = c.find && c.find(cls); if (f) return f; } return null; }
+  /** Tous les descendants (lui compris) qui vérifient `pred`. */
+  all(pred, out = []) { if (pred(this)) out.push(this); for (const c of this.children) if (c.all) c.all(pred, out); return out; }
 }
+const textOf = (n) => [n.textContent || "", ...(n.children || []).map(textOf)].join(" ");
 
-function makeApp({ storage = fakeStore(), startInMenu = true, clipboard = undefined, order = ORDER } = {}) {
+function makeApp({ storage = fakeStore(), startInMenu = true, clipboard = undefined, order = ORDER, w = 915, h = 412 } = {}) {
   const canvas = new FakeEl("canvas"); canvas.ctx = mockCtx();
   const els = { game: canvas, controls: new FakeEl("div") };
   const body = new FakeEl("body");
   const doc = Object.assign(new EventTarget(), { hidden: false, getElementById: (id) => els[id], createElement: (t) => { const e = new FakeEl(t); if (t === "canvas") e.ctx = mockCtx(); return e; }, body });
+  globalThis.document = doc;                                             // src/editor/props.js crée ses éléments par `document`
   let raf = null, now = 0;
-  const win = Object.assign(new EventTarget(), { innerWidth: 1920, innerHeight: 1080, devicePixelRatio: 2, document: doc, location: { search: "" }, navigator: clipboard ? { clipboard } : { maxTouchPoints: 0 }, matchMedia: () => ({ matches: false }), getComputedStyle: () => ({ paddingTop: "0px", paddingRight: "0px", paddingBottom: "0px", paddingLeft: "0px" }), requestAnimationFrame: (cb) => { raf = cb; return 1; }, cancelAnimationFrame() {}, performance: { now: () => now } });
+  const win = Object.assign(new EventTarget(), { innerWidth: w, innerHeight: h, devicePixelRatio: 2.75, document: doc, location: { search: "" }, navigator: clipboard ? { clipboard } : { maxTouchPoints: 0 }, matchMedia: () => ({ matches: false }), getComputedStyle: () => ({ paddingTop: "0px", paddingRight: "0px", paddingBottom: "0px", paddingLeft: "0px" }), requestAnimationFrame: (cb) => { raf = cb; return 1; }, cancelAnimationFrame() {}, performance: { now: () => now } });
   const json = {}; for (const id of order) json[id] = raw(id);
   const app = createApp({ window: win, document: doc }, json, { order, storage, startInMenu });
   app.start();
   const client = (sx, sy) => { const L = app.getLayout(); return { x: L.left + sx * L.scale, y: L.top + sy * L.scale }; };
-  const down = (sx, sy, id = 1) => { const c = client(sx, sy); canvas.dispatchEvent(ev("pointerdown", { pointerId: id, clientX: c.x, clientY: c.y })); };
-  const move = (sx, sy, id = 1) => { const c = client(sx, sy); canvas.dispatchEvent(ev("pointermove", { pointerId: id, clientX: c.x, clientY: c.y })); };
-  const up = (sx, sy, id = 1) => { const c = client(sx, sy); canvas.dispatchEvent(ev("pointerup", { pointerId: id, clientX: c.x, clientY: c.y })); };
+  const gameTap = (sx, sy) => { now += 400; const c = client(sx, sy); canvas.dispatchEvent(ev("pointerdown", { pointerId: 1, clientX: c.x, clientY: c.y })); now += 40; canvas.dispatchEvent(ev("pointerup", { pointerId: 1, clientX: c.x, clientY: c.y })); frames(2); };
   const frames = (n) => { for (let i = 0; i < n; i++) { now += 16.667; raf(now); } };
-  const tap = (sx, sy, at = 0, id = 1) => { now += 400; down(sx, sy, id); now += 40; up(sx, sy, id); frames(2); };
   const key = (code, extra = {}) => { win.dispatchEvent(ev("keydown", { code, ...extra })); win.dispatchEvent(ev("keyup", { code, ...extra })); frames(1); };
   const mid = (r) => [r.x + r.w / 2, r.y + r.h / 2];
-  const button = (id) => { const l = app.session.layout(); const all = [...l.top, ...l.tools, ...l.props, ...(l.panel ? l.panel.buttons : [])]; const b = all.find((x) => x.id === id); if (!b) throw new Error("bouton introuvable : " + id + " parmi " + all.map((x) => x.id).join(",")); return b; };
-  const press = (id) => tap(...mid(button(id)));
+  const S = () => app.session;
+  // --- éditeur : boutons DOM et gestes au doigt sur SA zone de dessin (coordonnées du MONDE converties comme le dessin)
+  const items = () => { const d = S().describe(); return [...d.top, ...d.column, ...(d.popup ? d.popup.items : []), ...(d.actions ? d.actions.items : [])]; };
+  const button = (id) => { frames(1); const b = items().find((x) => x.id === id) || (id === "panel:close" && S().panel && S().find(id) ? { id } : null); if (!b) throw new Error("bouton introuvable : " + id + " (visibles : " + items().map((x) => x.id).join(", ") + ")"); return b; };
+  const press = (id) => { button(id); const el = S().find(id); if (!el) throw new Error("bouton DOM absent : " + id); el.dispatchEvent(new Event("click")); frames(2); };
+  const pressText = (re) => { const b = S().root.all((n) => n.tagName === "BUTTON" && re.test(textOf(n)))[0]; if (!b) throw new Error("aucun bouton : " + re); b.dispatchEvent(new Event("click")); frames(2); };
+  const toClient = (x, y) => { const st = S().layout.stage, p = S().view.toScreen(x, y), sw = S().canvas.width / 2.75; return { clientX: st.x + (p.x * st.w) / sw, clientY: st.y + (p.y * st.h) / (S().canvas.height / 2.75) }; };
+  const edDown = (x, y, id = 1) => { now += 30; S().canvas.dispatchEvent(ev("pointerdown", { pointerId: id, ...toClient(x, y) })); };
+  const edMove = (x, y, id = 1) => S().canvas.dispatchEvent(ev("pointermove", { pointerId: id, ...toClient(x, y) }));
+  const edUp = (x, y, id = 1) => { S().canvas.dispatchEvent(ev("pointerup", { pointerId: id, ...toClient(x, y) })); frames(2); };
+  const edTap = (x, y) => { edDown(x, y); edUp(x, y); };
+  const edDrag = (x0, y0, x1, y1) => { edDown(x0, y0); for (let i = 1; i <= 6; i++) edMove(x0 + ((x1 - x0) * i) / 6, y0 + ((y1 - y0) * i) / 6); edUp(x1, y1); };
+  const choose = (cat, toolId) => { press("cat:" + cat); press("tool:" + toolId); };
   const modalRoot = () => body.children.filter((c) => c.className === "text-modal" && !c.removed).at(-1) || null;
-  const answer = async (value, ok = true) => { const r = modalRoot(); assert.ok(r, "une fenêtre de saisie est ouverte"); if (value !== undefined) r.find("text-modal-field").value = value; r.find(ok ? "text-modal-ok" : "text-modal-cancel").dispatchEvent(ev("click")); await new Promise((res) => setTimeout(res, 0)); frames(1); };
-  const texts = () => (canvas.ctx.__log.args.fillText || []).map(([t]) => t);
-  return { app, win, canvas, storage, body, frames, tap, down, move, up, key, mid, button, press, modalRoot, answer, texts, setNow: (v) => { now = v; }, getNow: () => now };
+  const answer = async (value, ok = true) => { const r = modalRoot(); assert.ok(r, "une fenêtre de saisie est ouverte"); if (value !== undefined) r.find("text-modal-field").value = value; r.find(ok ? "text-modal-ok" : "text-modal-cancel").dispatchEvent(new Event("click")); await new Promise((res) => setTimeout(res, 0)); frames(2); };
+  const uiText = () => textOf(S().root);
+  const newLevel = () => { gameTap(...mid(menuBtn("newLevel"))); frames(3); assert.equal(app.getMode(), "edit"); };
+  return { app, win, canvas, storage, body, frames, key, mid, gameTap, button, press, pressText, edDown, edMove, edUp, edTap, edDrag, choose, modalRoot, answer, uiText, newLevel, S };
 }
 const menuBtn = (kind) => menuLayout(ORDER.length).buttons[kind];
+const blocks = (a) => a.S().doc.terrain.length;
 
-// ===================== ENTRER DANS L'ÉDITEUR =====================
-test("menu : 'NOUVEAU NIVEAU' ouvre l'éditeur ; le jeu est masqué (pas de commandes tactiles), les barres de l'éditeur sont dessinées", () => {
+// ===================== ENTRER, VOIR =====================
+test("Nouveau niveau : l'éditeur couvre l'écran ; barre (Menu, Annuler, Rétablir, outil, Tester, Niveau) et colonne des 6 catégories, en DOM", () => {
   const a = makeApp();
   a.frames(3);
-  assert.equal(a.app.getMode(), "play");
-  a.tap(...a.mid(menuBtn("newLevel")));
-  assert.equal(a.app.getMode(), "edit");
-  assert.equal(a.app.isMenuOpen(), false);
-  assert.equal(a.app.session.open, true);
-  a.canvas.ctx.__reset(); a.frames(2);
-  const t = a.texts();
-  for (const s of ["FICHIER", "RÉGLAGES", "SÉLECT.", "BLOC", "POINTES", "LASER", "PORTE", "BOUTON", "DÉPART", "SORTIE", "IMPRIM.", "JANITOR", "WARDEN", "NON VALIDÉ"]) assert.ok(t.includes(s), s);
-  assert.ok(!t.includes("MORTS 0") && !t.some((x) => /MORTS/.test(x)), "l'interface du jeu est masquée");
+  assert.equal(a.app.bar.el.classList.contains("hidden"), false);
+  a.newLevel();
+  assert.equal(a.app.bar.el.classList.contains("hidden"), true, "la barre du jeu est cachée");
+  const z = a.S().view.cam.zoom, st = a.S().layout.stage;                // cadré sur la zone RÉELLE (pas sur une taille périmée)
+  assert.ok(Math.abs(z - Math.min((st.w - 80) / 1280, (st.h - 80) / 720)) < 1e-6, "zoom de cadrage " + z);
+  const t = a.uiText();
+  for (const s of ["Menu", "Annuler", "Rétablir", "Tester", "Niveau", "Décor", "Mécanismes", "Dangers", "Monstres", "Robots et", "stations", "Spécial", "Sélection"]) assert.ok(t.includes(s), s);
+  assert.equal(a.button("undo").disabled, true);
 });
 
-test("éditeur : le niveau est dessiné par le vrai moteur de rendu : départ, sortie et sol existent dès le départ", () => {
-  const a = makeApp();
-  a.tap(...a.mid(menuBtn("newLevel"))); a.frames(3);
-  const m = a.app.session.model;
-  assert.equal(m.doc.terrain.length, 4);
-  assert.deepEqual(m.doc.entry, { x: 80, y: 600 });
-  assert.ok(a.canvas.ctx.__log.calls.drawImage > 0, "décor et terrain dessinés");
+test("catégorie → fenêtre d'outils en toutes lettres ; l'outil choisi RESTE actif (deux blocs d'affilée) ; « Outil : … » l'arrête", () => {
+  const a = makeApp(); a.newLevel();
+  a.press("cat:decor");
+  assert.ok(/Bloc/.test(a.uiText()) && /Vue fixe/.test(a.uiText()));
+  a.press("tool:block");
+  assert.equal(a.S().tool, "block"); assert.equal(a.S().popup, null);
+  assert.match(a.uiText(), /Outil : Bloc/);
+  const n = blocks(a);
+  a.edDrag(400, 300, 480, 340); a.edDrag(600, 300, 680, 340);
+  assert.equal(blocks(a), n + 2, "deux blocs");
+  assert.equal(a.S().tool, "block", "l'outil reste");
+  assert.match(a.uiText(), /Sélectionner \/ Déplacer/, "le retour à la sélection est nommé");
+  a.press("tool"); assert.equal(a.S().tool, "select");
+  // après la pose : toucher le bloc le sélectionne (barre d'actions), le glisser le déplace
+  const i = blocks(a) - 1, r0 = { ...a.S().doc.terrain[i] };
+  a.edTap(r0.x + r0.w / 2, r0.y + r0.h / 2);
+  assert.deepEqual(a.S().selection, { kind: "terrain", i });
+  assert.ok(a.S().describe().actions, "barre Propriétés / Copier / Suppr.");
+  a.edDrag(r0.x + r0.w / 2, r0.y + r0.h / 2, r0.x + r0.w / 2 + 64, r0.y + r0.h / 2);
+  assert.equal(a.S().doc.terrain[i].x, r0.x + 64, "déplacé");
 });
 
-// ===================== CONSTRUIRE AU DOIGT =====================
-test("dessiner un bloc au doigt avec l'outil BLOC, puis annuler et rétablir par les boutons de la barre", () => {
-  const a = makeApp();
-  a.tap(...a.mid(menuBtn("newLevel"))); a.frames(2);
-  const m = a.app.session.model;
-  a.press("tool:terrain");
-  assert.equal(a.app.session.controller.tool, "terrain");
-  a.down(400, 400); a.move(450, 420); a.move(560, 460); a.up(560, 460); a.frames(2);
-  assert.equal(m.doc.terrain.length, 5);
-  assert.deepEqual(m.doc.terrain[4], { x: 400, y: 400, w: 160, h: 60 });
-  assert.equal(a.app.session.controller.tool, "select");
-  a.press("undo"); assert.equal(m.doc.terrain.length, 4);
-  a.press("redo"); assert.equal(m.doc.terrain.length, 5);
+test("outils grisés avec leur raison (mêmes règles que le PC) : la Station sur un niveau à départ unique ; toucher dit pourquoi", () => {
+  const a = makeApp(); a.newLevel();
+  a.press("cat:robots");
+  const st = a.button("tool:station");
+  assert.equal(st.disabled, true); assert.ok(st.reasons.length > 0);
+  assert.match(a.uiText(), /⊘/);
+  a.press("tool:station");
+  assert.equal(a.S().tool, "select", "rien n'est choisi");
+  assert.ok(a.uiText().includes(st.reasons[0]), "la raison est dite");
 });
 
-test("un 2e doigt pendant le dessin : rien n'est créé (on voulait zoomer)", () => {
-  const a = makeApp();
-  a.tap(...a.mid(menuBtn("newLevel"))); a.frames(2);
-  const m = a.app.session.model;
-  a.press("tool:terrain");
-  a.down(400, 400, 1); a.move(450, 440, 1);
-  a.down(800, 300, 2); a.move(900, 300, 2);
-  a.up(900, 300, 2); a.up(450, 440, 1); a.frames(2);
-  assert.equal(m.doc.terrain.length, 4);
-  assert.ok(a.app.getCamera().zoom > 1, "mais la vue a bien zoomé");
+// ===================== UNE PORTE ET UN BOUTON LIÉS =====================
+test("porte + bouton reliés au doigt (outil Lien), puis le test les utilise", () => {
+  const a = makeApp(); a.newLevel();
+  a.choose("mechanisms", "door"); a.edTap(700, 500);
+  a.choose("mechanisms", "plate"); a.edTap(400, 630);
+  const d = a.S().doc, door = d.traps.find((t) => t.type === "DOOR"), plate = d.plates[0];
+  assert.ok(door && plate, "porte et bouton posés");
+  a.choose("mechanisms", "link");
+  const pr = plate.rect, dr = door.rect;
+  a.edTap(pr.x + pr.w / 2, pr.y + pr.h / 2); a.edTap(dr.x + dr.w / 2, dr.y + dr.h / 2);
+  const links = a.S().doc.plates[0].links || a.S().doc.plates[0].trapIds;
+  assert.ok(JSON.stringify(links).includes(door.id), "le lien existe : " + JSON.stringify(links));
+  assert.match(a.uiText(), /Lien ajouté/);
 });
 
-test("pincer pour zoomer et défiler : le zoom peut descendre sous ×1 (voir tout le niveau) et la vue sort un peu du niveau pour atteindre les barres", () => {
-  const a = makeApp();
-  a.tap(...a.mid(menuBtn("newLevel"))); a.frames(2);
-  for (let i = 0; i < 6; i++) { a.down(500, 300, 1); a.down(700, 300, 2); a.move(580, 300, 2); a.up(580, 300, 2); a.up(500, 300, 1); }
-  assert.ok(a.app.getCamera().zoom >= 0.6 && a.app.getCamera().zoom < 1, "zoom " + a.app.getCamera().zoom);
-  a.app.view.pinch(10, 640, 360);
-  a.app.view.pan(0, 5000);
-  assert.ok(a.app.getCamera().y >= -90 - 1e-6, "marge du haut respectée");
+test("toucher un objet : barre Propriétés / Copier / Suppr. au-dessus de lui ; Propriétés ouvre le panneau du PC ; Copier, Suppr., Annuler", () => {
+  const a = makeApp(); a.newLevel();
+  a.choose("decor", "block"); a.edDrag(400, 300, 480, 340); a.press("tool");
+  const n = blocks(a), r = a.S().doc.terrain[n - 1];
+  a.edTap(r.x + 10, r.y + 10);
+  const bar = a.S().describe().actions;
+  assert.ok(bar, "barre d'actions");
+  assert.deepEqual(bar.items.map((i) => i.label), ["Propriétés", "Copier", "Suppr."]);
+  for (const i of bar.items) assert.ok(i.rect.w >= 48 && i.rect.h >= 48);
+  a.press("act:props");
+  assert.equal(a.S().panel, "props");
+  assert.match(a.uiText(), /Propriétés/);
+  a.press("panel:close"); assert.equal(a.S().panel, null);
+  a.press("act:copy"); assert.equal(blocks(a), n + 1);
+  a.press("act:delete"); assert.equal(blocks(a), n);
+  a.press("undo"); assert.equal(blocks(a), n + 1);
 });
 
-// ===================== TESTER = VALIDER =====================
-test("TESTER, puis finir le niveau : la partie jouée devient la solution, et l'éditeur affiche VALIDÉ", () => {
-  const a = makeApp();
-  a.tap(...a.mid(menuBtn("newLevel"))); a.frames(2);
-  const s = a.app.session;
-  assert.equal(s.validated, false);
-  a.press("test");
-  assert.equal(a.app.getMode(), "test");
-  assert.equal(a.app.getLevel().id.startsWith("perso-"), true);
-  a.win.dispatchEvent(ev("keydown", { code: "ArrowRight" }));
-  a.frames(500);
-  a.win.dispatchEvent(ev("keyup", { code: "ArrowRight" }));
-  assert.equal(a.app.getMode(), "edit", "retour automatique à l'éditeur");
-  assert.equal(s.validated, true);
-  const doc = s.model.doc;
-  assert.ok(doc.declaredSolution.length > 0);
-  const rep = replay(buildLevel(doc, { allowEmptyPlates: true }), doc.declaredSolution);
-  assert.equal(rep.phase, "WON", "la solution enregistrée gagne au rejeu");
-  assert.equal(doc.sacrificesRequired, rep.deaths);
-  a.canvas.ctx.__reset(); a.frames(2);
-  assert.ok(a.texts().includes("VALIDÉ"));
+test("glisser déplace (aimanté) ; un toucher sans bouger ne déplace rien ; une poignée se saisit à 20 dp de son coin (zone de 48 dp)", () => {
+  const a = makeApp(); a.newLevel();
+  a.choose("decor", "block"); a.edDrag(400, 304, 496, 336); a.press("tool");
+  const i = blocks(a) - 1, r0 = { ...a.S().doc.terrain[i] };
+  a.edTap(r0.x + 20, r0.y + 10);
+  assert.deepEqual(a.S().doc.terrain[i], r0, "toucher : rien ne bouge");
+  a.edDrag(r0.x + 20, r0.y + 10, r0.x + 20 + 64, r0.y + 10);
+  assert.equal(a.S().doc.terrain[i].x, r0.x + 64, "déplacé de 64");
+  const r1 = a.S().doc.terrain[i], z = a.S().view.cam.zoom, off = 20 / (z * 1);        // 20 dp d'écran du coin
+  a.edDrag(r1.x + r1.w + off * 0.7, r1.y + r1.h + off * 0.7, r1.x + r1.w + 64 + off * 0.7, r1.y + r1.h + off * 0.7);
+  assert.equal(a.S().doc.terrain[i].w, r1.w + 64, "redimensionné par la poignée « se »");
 });
 
-test("modifier le niveau APRÈS l'avoir validé retire la validation (il faut le re-tester)", () => {
-  const a = makeApp();
-  a.tap(...a.mid(menuBtn("newLevel"))); a.frames(2);
-  a.press("test");
-  a.win.dispatchEvent(ev("keydown", { code: "ArrowRight" })); a.frames(500); a.win.dispatchEvent(ev("keyup", { code: "ArrowRight" }));
-  assert.equal(a.app.session.validated, true);
-  a.press("tool:terrain"); a.tap(500, 300);
-  a.frames(2);
-  assert.equal(a.app.session.validated, false);
-  assert.deepEqual(a.app.session.model.doc.declaredSolution, []);
+test("deux doigts : zoom et défilement, rien n'est créé ni déplacé", () => {
+  const a = makeApp(); a.newLevel();
+  a.choose("decor", "block");
+  const n = blocks(a), z0 = a.S().view.cam.zoom;
+  a.edDown(400, 300, 1); a.edMove(420, 310, 1); a.edDown(700, 300, 2); a.edMove(800, 300, 2);
+  a.edUp(800, 300, 2); a.edUp(420, 310, 1);
+  assert.equal(blocks(a), n);
+  assert.ok(a.S().view.cam.zoom > z0, "zoomé");
 });
 
-test("test : le bouton ÉDITEUR (ou Échap) revient sans valider ; R recommence la tentative", () => {
-  const a = makeApp();
-  a.tap(...a.mid(menuBtn("newLevel"))); a.frames(2);
-  a.press("test"); a.frames(30);
-  assert.equal(a.app.getMode(), "test");
-  const tick = a.app.getState().tick;
-  a.key("KeyR");
-  assert.ok(a.app.getState().tick < tick, "tentative recommencée");
-  barMenu(a);
-  assert.equal(a.app.getMode(), "edit");
-  assert.equal(a.app.session.validated, false);
-  a.press("test"); a.frames(5);
-  a.key("Escape");
-  assert.equal(a.app.getMode(), "edit");
-});
-
-test("test : un niveau invalide ne se teste pas : message et panneau d'infos, on reste dans l'éditeur", () => {
-  const a = makeApp();
-  a.tap(...a.mid(menuBtn("newLevel"))); a.frames(2);
-  a.app.session.model.addCleaner("WARDEN", 150, 560);                       // trop près du départ
-  a.frames(1);
-  a.press("test");
-  assert.equal(a.app.getMode(), "edit");
-  assert.equal(a.app.session.panel, "info");
-  a.canvas.ctx.__reset(); a.frames(2);
-  assert.ok(a.texts().some((t) => /ERREUR/.test(t)));
-});
-
-// ===================== SAUVEGARDER, QUITTER, RETROUVER =====================
-test("sauvegarder puis quitter : le niveau apparaît dans le menu avec son étiquette, et survit à un redémarrage", async () => {
-  const storage = fakeStore();
-  const a = makeApp({ storage });
-  a.tap(...a.mid(menuBtn("newLevel"))); a.frames(2);
-  a.press("test"); a.win.dispatchEvent(ev("keydown", { code: "ArrowRight" })); a.frames(500); a.win.dispatchEvent(ev("keyup", { code: "ArrowRight" }));
-  a.press("file"); a.press("file:save");
-  assert.equal(a.app.session.dirty, false);
-  assert.equal(a.app.custom.count(), 1);
-  a.press("file"); a.press("file:quit"); a.frames(1);
-  assert.equal(a.app.getMode(), "play");
-  assert.equal(a.app.isMenuOpen(), true);
-  assert.equal(a.app.getNames().length, ORDER.length + 1);
-  a.canvas.ctx.__reset(); a.frames(2);
-  assert.ok(a.texts().includes("PERSO · VALIDÉ"));
-  // redémarrage de l'application avec le même stockage
-  const b = makeApp({ storage });
-  b.frames(2);
-  assert.equal(b.app.getNames().length, ORDER.length + 1);
-  assert.equal(b.app.isCustom(b.app.getNames().at(-1)), true);
-  assert.ok(b.texts().includes("PERSO · VALIDÉ"), "toujours validé après redémarrage (la solution est rejouée)");
-});
-
-test("quitter avec des modifications : propose de sauvegarder ; 'Non' puis 'Abandonner' perd les modifications ; 'Retour' reste", async () => {
-  const a = makeApp();
-  a.tap(...a.mid(menuBtn("newLevel"))); a.frames(2);
-  a.press("tool:terrain"); a.tap(500, 300);
-  assert.equal(a.app.session.dirty, true);
-  a.press("file"); a.press("file:quit");
-  assert.ok(a.modalRoot(), "question : sauvegarder ?");
-  await a.answer(undefined, false);                                           // "Non"
-  assert.ok(a.modalRoot(), "question : abandonner ?");
-  await a.answer(undefined, false);                                           // "Retour"
-  assert.equal(a.app.getMode(), "edit", "on reste dans l'éditeur");
-  a.press("file"); a.press("file:quit");
-  await a.answer(undefined, false); await a.answer(undefined, true);          // Non, puis Abandonner
-  assert.equal(a.app.getMode(), "play");
-  assert.equal(a.app.custom.count(), 0, "rien n'a été sauvegardé");
-});
-
-test("sauvegarde refusée tant que le niveau est invalide (il serait perdu au prochain démarrage)", () => {
-  const a = makeApp();
-  a.tap(...a.mid(menuBtn("newLevel"))); a.frames(2);
-  a.app.session.model.addTerrain({ x: 60, y: 560, w: 100, h: 90 });          // recouvre le départ
-  a.press("file"); a.press("file:save");
-  assert.equal(a.app.custom.count(), 0);
-  assert.equal(a.app.session.panel, "info");
-  assert.ok(a.app.session.dirty);
-});
-
-test("renommer : la fenêtre de saisie ouvre le clavier ; le nouveau nom apparaît dans le menu", async () => {
-  const a = makeApp();
-  a.tap(...a.mid(menuBtn("newLevel"))); a.frames(2);
-  a.press("file"); a.press("file:rename");
-  assert.equal(a.modalRoot().find("text-modal-field").value, "Mon niveau");
-  await a.answer("Ma tour");
-  assert.equal(a.app.session.model.doc.name, "Ma tour");
-  a.press("file"); a.press("file:save"); a.press("file"); a.press("file:quit"); a.frames(1);
-  a.canvas.ctx.__reset(); a.frames(2);
-  assert.ok(a.texts().includes("Ma tour"));
-});
-
-test("modifier un niveau perso par le crayon de sa carte, puis le supprimer", async () => {
-  const a = makeApp();
-  a.tap(...a.mid(menuBtn("newLevel"))); a.frames(2);
-  a.press("file"); a.press("file:save"); a.press("file"); a.press("file:quit"); a.frames(1);
-  const idx = a.app.getNames().length - 1;
-  const card = menuLayout(a.app.getNames().length).cards[idx];
-  a.tap(...a.mid(card.edit));
-  assert.equal(a.app.getMode(), "edit");
-  assert.equal(a.app.session.model.doc.id, a.app.getNames()[idx]);
-  a.press("file"); a.press("file:delete");
+// ===================== RÉGLAGES DU NIVEAU, STATIONS =====================
+test("⚙ Niveau : réglages globaux du PC (carcasses) ; passer aux stations (confirmation) puis poser une station", async () => {
+  const a = makeApp(); a.newLevel();
+  a.press("level"); assert.equal(a.S().panel, "level");
+  const input = a.S().root.all((n) => n.tagName === "INPUT" && /arcasses/.test(n.attrs["aria-label"] || ""))[0];
+  assert.ok(input, "champ des carcasses");
+  input.value = "7"; input.dispatchEvent(new Event("change")); a.frames(2);
+  assert.equal(a.S().doc.maxCarcasses, 7);
+  a.pressText(/^\s*stations\s*$/);
   await a.answer(undefined, true);
-  assert.equal(a.app.custom.count(), 0);
-  assert.equal(a.app.getNames().length, ORDER.length);
-  assert.equal(a.app.getMode(), "play");
-});
-
-test("supprimer un niveau jamais sauvegardé : rien à supprimer, message clair", () => {
-  const a = makeApp();
-  a.tap(...a.mid(menuBtn("newLevel"))); a.frames(2);
-  a.press("file"); a.press("file:delete");
-  assert.equal(a.modalRoot(), null);
-  assert.equal(a.app.getMode(), "edit");
-});
-
-test("jouer un niveau perso depuis le menu comme n'importe quel niveau (la victoire est sauvegardée)", () => {
-  const a = makeApp();
-  a.tap(...a.mid(menuBtn("newLevel"))); a.frames(2);
-  a.press("file"); a.press("file:save"); a.press("file"); a.press("file:quit"); a.frames(1);
-  const idx = a.app.getNames().length - 1;
-  a.tap(...a.mid(menuLayout(a.app.getNames().length).cards[idx]));
-  assert.equal(a.app.getMode(), "play");
-  assert.equal(a.app.getLevel().id, a.app.getNames()[idx]);
-  const ex = a.app.getLevel().exit, st = a.app.getState();
-  st.robot.x = ex.x + (ex.w - st.robot.w) / 2; st.robot.y = ex.y + ex.h - st.robot.h; a.frames(5);
-  assert.equal(a.app.getState().phase, "WON");
-  assert.equal(a.app.save.isDone(a.app.getLevel().id), true);
-});
-
-// ===================== PARTAGER =====================
-test("copier : écrit dans le presse-papiers quand c'est possible ; sinon affiche le texte à copier à la main", async () => {
-  let written = null;
-  const a = makeApp({ clipboard: { writeText: async (t) => { written = t; } } });
-  a.tap(...a.mid(menuBtn("newLevel"))); a.frames(2);
-  a.press("file"); a.press("file:copy");
-  await new Promise((r) => setTimeout(r, 0));
-  assert.ok(written && JSON.parse(written).id === a.app.session.model.doc.id);
-  const b = makeApp();                                                         // pas de presse-papiers
-  b.tap(...b.mid(menuBtn("newLevel"))); b.frames(2);
-  b.press("file"); b.press("file:copy");
-  await new Promise((r) => setTimeout(r, 0));
-  const f = b.modalRoot().find("text-modal-field");
-  assert.equal(f.readOnly, true);
-  assert.equal(JSON.parse(f.value).id, b.app.session.model.doc.id);
-});
-
-test("importer depuis le menu : le niveau collé rejoint 'mes niveaux' ; un texte invalide affiche pourquoi, sans rien casser", async () => {
-  const a = makeApp();
-  const shared = raw("plaque-01");
-  a.tap(...a.mid(menuBtn("importLevel")));
-  await a.answer(exportLevelText(shared));
-  assert.equal(a.app.getNames().length, ORDER.length + 1);
-  assert.equal(a.app.custom.count(), 1);
-  const added = a.app.getNames().at(-1);
-  assert.notEqual(added, "plaque-01", "id déjà pris par la campagne : renommé, la campagne n'est pas écrasée");
-  a.canvas.ctx.__reset(); a.frames(2);
-  assert.ok(a.texts().includes("PERSO · VALIDÉ"), "la solution du niveau importé est conservée (elle gagne au rejeu)");
-  a.tap(...a.mid(menuBtn("importLevel")));
-  await a.answer("n'importe quoi");
-  assert.equal(a.app.getNames().length, ORDER.length + 1);
-  a.canvas.ctx.__reset(); a.frames(2);
-  assert.ok(a.texts().some((t) => /ne ressemble pas à un niveau/.test(t)));
-});
-
-test("coller un niveau DANS l'éditeur : il remplace le niveau en cours (avec confirmation s'il y a des modifications)", async () => {
-  const a = makeApp();
-  a.tap(...a.mid(menuBtn("newLevel"))); a.frames(2);
-  a.press("tool:terrain"); a.tap(500, 300);
-  a.press("file"); a.press("file:paste");
-  await a.answer(exportLevelText({ ...newLevelDoc("perso-zz", "Importé") }));
-  assert.ok(a.modalRoot(), "confirmation : les modifications seront perdues");
-  await a.answer(undefined, true);
-  assert.equal(a.app.session.model.doc.name, "Importé");
-  assert.equal(a.app.session.model.doc.terrain.length, 4);
-});
-
-// ===================== RÉGLAGES =====================
-test("réglages : choisir les corps, le corps de départ, les cadavres max et la difficulté ; le test les utilise", () => {
-  const a = makeApp();
-  a.tap(...a.mid(menuBtn("newLevel"))); a.frames(2);
-  a.press("settings");
-  a.press("set:body:VACUUM"); a.press("set:body:ATTRACTOR");
-  a.press("set:start");
-  a.press("set:carc:+1"); a.press("set:diff:+1"); a.press("set:diff:+1");
-  const d = a.app.session.model.doc;
-  assert.deepEqual(d.roster, ["RUNNER", "VACUUM", "ATTRACTOR"]);
-  assert.equal(d.startChassis, "VACUUM");
-  assert.equal(d.maxCarcasses, 4); assert.equal(d.difficulty, 3);
+  assert.ok(Array.isArray(a.S().doc.stations), "niveau à stations");
   a.press("panel:close");
-  assert.equal(a.app.session.panel, null);
+  a.choose("robots", "station"); a.edTap(600, 600);
+  assert.equal(a.S().doc.stations.length, 2, "station posée");
+});
+
+test("un niveau À STATIONS sans roster ni départ (corrections du chantier C) s'ouvre, se dessine, montre ses réglages", () => {
+  const a = makeApp(); a.newLevel();
+  const doc = newLevelDoc("perso-st", "Stations");
+  delete doc.entry; delete doc.roster; delete doc.startChassis; delete doc.plates; delete doc.cleaners;
+  doc.stations = [{ id: "s1", x: 80, y: 600, bodies: ["RUNNER"], pre: "RUNNER" }]; doc.budget = { total: 3 };
+  a.S().openDoc(doc); a.frames(3);
+  a.press("cat:robots");
+  assert.equal(a.button("tool:entry").disabled, true);
+  a.press("cat:robots");                                      // toucher la catégorie la referme
+  a.press("level"); a.frames(2);
+  assert.match(a.uiText(), /station/i);
+  a.edTap(92, 620);
+});
+
+// ===================== TESTER, VALIDER =====================
+test("▶ Tester puis finir le niveau : la partie jouée devient la solution ; le bouton Tester dit « validé »", () => {
+  const a = makeApp(); a.newLevel();
+  assert.equal(a.S().validated, false);
   a.press("test");
-  assert.equal(a.app.getLevel().roster.length, 3);
-  assert.equal(a.app.getState().robot.chassis, "VACUUM");
-  a.key("Escape");
-});
-
-test("réglages : on ne peut pas retirer le dernier corps", () => {
-  const a = makeApp();
-  a.tap(...a.mid(menuBtn("newLevel"))); a.frames(2);
-  a.press("settings");
-  a.press("set:body:RUNNER");
-  assert.deepEqual(a.app.session.model.doc.roster, ["RUNNER"]);
-});
-
-// ===================== CLAVIER =====================
-test("clavier (ordinateur) : Ctrl+Z / Ctrl+Y / Suppr ; Échap ferme le panneau, puis désélectionne", () => {
-  const a = makeApp();
-  a.tap(...a.mid(menuBtn("newLevel"))); a.frames(2);
-  const m = a.app.session.model, c = a.app.session.controller;
-  a.press("tool:terrain"); a.tap(500, 300);
-  assert.equal(m.doc.terrain.length, 5);
-  a.key("KeyZ", { ctrlKey: true }); assert.equal(m.doc.terrain.length, 4);
-  a.key("KeyY", { ctrlKey: true }); assert.equal(m.doc.terrain.length, 5);
-  c.select({ kind: "terrain", index: 4 });
-  a.key("Delete"); assert.equal(m.doc.terrain.length, 4);
-  c.select({ kind: "terrain", index: 0 });
-  a.press("file"); assert.equal(a.app.session.panel, "file");
-  a.key("Escape"); assert.equal(a.app.session.panel, null);
-  assert.ok(c.selection, "la sélection est conservée au 1er Échap");
-  a.key("Escape"); assert.equal(c.selection, null);
-});
-
-test("dans l'éditeur, les touches du jeu ne font rien (1 à 9 ne changent pas de niveau, N n'ouvre pas le menu)", () => {
-  const a = makeApp();
-  a.tap(...a.mid(menuBtn("newLevel"))); a.frames(2);
-  a.key("Digit2"); a.key("KeyN"); a.key("KeyR");
-  assert.equal(a.app.getMode(), "edit");
-  assert.equal(a.app.isMenuOpen(), false);
-});
-
-// ===================== ROBUSTESSE =====================
-const FULL = ["marchepied-01", "plaque-01", "escalier-01", "mvp-01", "pointes-01", "lab-01", "laserbas-01", "demo-01", "retour-01", "trio-01", "party-01"];
-
-test("un doigt posé DANS l'éditeur et relevé APRÈS le changement de mode n'agit pas dans le menu (aucun niveau lancé par erreur)", () => {
-  const a = makeApp({ order: FULL });
-  a.tap(...a.mid(menuLayout(FULL.length).buttons.newLevel)); a.frames(2);
-  assert.equal(a.app.getMode(), "edit");
-  a.press("file");
-  const quit = a.button("file:quit");
-  const [qx, qy] = a.mid(quit);
-  const onCard = menuLayout(FULL.length).cards.find((c) => qx >= c.x && qx <= c.x + c.w && qy >= c.y && qy <= c.y + c.h);
-  assert.ok(onCard, "(le test n'a de sens que si le bouton QUITTER est au-dessus d'une carte du menu : " + qx + "," + qy + ")");
-  a.tap(qx, qy);
-  assert.equal(a.app.getMode(), "play");
-  assert.equal(a.app.isMenuOpen(), true, "le menu reste ouvert");
-  assert.equal(a.app.getLevel().id, "marchepied-01", "aucun niveau n'a été lancé");
-});
-
-test("même garde pour le test : le doigt posé sur ÉDITEUR en jeu ne déclenche rien dans l'éditeur au relâchement", () => {
-  const a = makeApp({ order: FULL });
-  a.tap(...a.mid(menuLayout(FULL.length).buttons.newLevel)); a.frames(2);
-  a.press("test"); a.frames(3);
   assert.equal(a.app.getMode(), "test");
-  const before = JSON.stringify(a.app.session.model.doc);
-  barMenu(a);
-  assert.equal(a.app.getMode(), "edit");
-  assert.equal(JSON.stringify(a.app.session.model.doc), before, "le relâchement n'a rien modifié");
+  a.win.dispatchEvent(ev("keydown", { code: "ArrowRight" })); a.frames(500); a.win.dispatchEvent(ev("keyup", { code: "ArrowRight" }));
+  assert.equal(a.app.getMode(), "edit", "retour automatique à l'éditeur");
+  assert.equal(a.S().validated, true);
+  const doc = a.S().doc, rep = replay(buildLevel(doc, { allowEmptyPlates: true }), doc.declaredSolution);
+  assert.equal(rep.phase, "WON");
+  assert.equal(a.button("test").sub, "validé");
 });
 
-test("renommer ou changer la difficulté AFTER validation garde la validation ; changer le jeu (corps, cadavres max) la retire", async () => {
-  const a = makeApp();
-  a.tap(...a.mid(menuBtn("newLevel"))); a.frames(2);
-  a.press("test"); a.win.dispatchEvent(ev("keydown", { code: "ArrowRight" })); a.frames(500); a.win.dispatchEvent(ev("keyup", { code: "ArrowRight" }));
-  assert.equal(a.app.session.validated, true);
-  a.press("file"); a.press("file:rename"); await a.answer("Mon beau niveau");
-  assert.equal(a.app.session.model.doc.name, "Mon beau niveau");
-  assert.equal(a.app.session.validated, true, "le nom ne change pas la partie");
-  a.press("settings"); a.press("set:diff:+1");
-  assert.equal(a.app.session.validated, true, "la difficulté affichée non plus");
-  a.press("set:carc:+1");
-  assert.equal(a.app.session.validated, false, "le nombre de cadavres max change le jeu : à re-tester");
+test("test : le bouton ÉDITEUR revient sans valider ; un niveau invalide ne se teste pas (message)", () => {
+  const a = makeApp(); a.newLevel();
+  a.press("test"); assert.equal(a.app.getMode(), "test");
+  barMenu(a); assert.equal(a.app.getMode(), "edit");
+  assert.equal(a.S().validated, false);
+  const bad = newLevelDoc("perso-bad"); delete bad.exit;
+  a.S().openDoc(bad); a.frames(2);
+  a.press("test");
+  assert.equal(a.app.getMode(), "edit");
+  assert.match(a.uiText(), /sortie|exit/i);
 });
 
-test("la barre du haut et les commandes n'existent que pour JOUER : l'éditeur reprend tout l'écran, le retour au jeu les ramène", () => {
-  const a = makeApp();
-  a.frames(3);
-  assert.equal(a.app.bar.el.classList.contains("hidden"), false, "écran des niveaux : la barre est là");
-  const playLayout = a.app.getLayout();
-  a.tap(...a.mid(menuBtn("newLevel"))); a.frames(3);
+// ===================== MENU : FICHIERS, GRILLE =====================
+test("Menu : 9 entrées en toutes lettres ; Grille 16 → 8 → 32 → libre → coupée ; Enregistrer puis Quitter : le niveau est au menu et survit au redémarrage", () => {
+  const storage = fakeStore(), a = makeApp({ storage }); a.newLevel();
+  a.press("menu");
+  const t = a.uiText();
+  for (const s of ["Nouveau", "Ouvrir / Charger", "Enregistrer", "Renommer", "Copier le texte", "Coller un texte", "Supprimer", "Grille : 16 px", "Quitter"]) assert.ok(t.includes(s), s);
+  for (const g of [8, 32, 1 / 16, null, 16]) { a.press("grid"); assert.equal(a.S().grid, g); }   // le menu reste ouvert
+  a.press("file:save");
+  a.press("menu"); a.press("file:quit");
+  assert.equal(a.app.getMode(), "play");
+  assert.equal(a.app.custom.count(), 1);
+  const b = makeApp({ storage }); b.frames(2);
+  assert.equal(b.app.custom.count(), 1, "survit au redémarrage");
+});
+
+test("Menu : Ouvrir / Charger liste les niveaux enregistrés et en ouvre un ; Renommer ; Supprimer", async () => {
+  const a = makeApp(); a.newLevel();
+  a.press("menu"); a.press("file:rename"); await a.answer("Ma tour");
+  assert.equal(a.S().doc.name, "Ma tour");
+  a.press("menu"); a.press("file:save");
+  const id = a.S().doc.id;
+  a.press("menu"); a.press("file:new"); await new Promise((r) => setTimeout(r, 0)); a.frames(2);
+  assert.notEqual(a.S().doc.id, id);
+  a.press("menu"); a.press("file:open");
+  a.press("open:" + id);
+  await new Promise((r) => setTimeout(r, 0)); a.frames(2);
+  assert.equal(a.S().doc.id, id);
+  a.press("menu"); a.press("file:delete"); await a.answer(undefined, true);
+  assert.equal(a.app.custom.count(), 0); assert.equal(a.app.getMode(), "play");
+});
+
+test("Quitter avec des modifications : Non puis Retour reste ; Non puis Abandonner perd", async () => {
+  const a = makeApp(); a.newLevel();
+  a.choose("decor", "block"); a.edDrag(400, 300, 480, 340);
+  a.press("menu"); a.press("file:quit");
+  await a.answer(undefined, false); await a.answer(undefined, false);
   assert.equal(a.app.getMode(), "edit");
-  assert.equal(a.app.bar.el.classList.contains("hidden"), true, "éditeur : pas de barre");
-  assert.ok(a.app.getLayout().top < playLayout.top, "l'éditeur utilise la bande que prenait la barre");
-  a.win.dispatchEvent(Object.assign(new Event("keydown"), { code: "Escape" })); a.frames(2);   // quitter l'éditeur
-  if (a.app.getMode() === "edit") a.app.exitEdit && a.app.exitEdit();
+  a.press("menu"); a.press("file:quit");
+  await a.answer(undefined, false); await a.answer(undefined, true);
+  assert.equal(a.app.getMode(), "play"); assert.equal(a.app.custom.count(), 0);
+});
+
+test("Copier le texte / Coller un texte : le texte d'un niveau se recolle à l'identique (format inchangé)", async () => {
+  let copied = null;
+  const a = makeApp({ clipboard: { writeText: async (t) => { copied = t; } } }); a.newLevel();
+  a.choose("decor", "block"); a.edDrag(400, 300, 480, 340);
+  a.press("menu"); a.press("file:copy"); await new Promise((r) => setTimeout(r, 0));
+  assert.equal(copied, exportLevelText(a.S().doc));
+  a.press("menu"); a.press("file:paste"); await a.answer(copied); await a.answer(undefined, true);
+  assert.equal(a.S().doc.terrain.length, 5);
+});
+
+test("clavier : Ctrl+Z / Ctrl+Y ; Échap ferme la fenêtre, puis le panneau, puis désélectionne ; dans l'éditeur, 1 à 9 ne changent pas de niveau", () => {
+  const a = makeApp(); a.newLevel();
+  a.choose("decor", "block"); a.edDrag(400, 300, 480, 340);
+  const n = blocks(a);
+  a.key("KeyZ", { ctrlKey: true }); assert.equal(blocks(a), n - 1);
+  a.key("KeyY", { ctrlKey: true }); assert.equal(blocks(a), n);
+  a.press("menu"); a.key("Escape"); assert.equal(a.S().popup, null);
+  a.press("level"); a.key("Escape"); assert.equal(a.S().panel, null);
+  a.key("Digit2"); assert.equal(a.app.getMode(), "edit");
+});
+
+test("le crayon d'une carte perso ouvre l'éditeur ; jouer un niveau perso depuis le menu", () => {
+  const a = makeApp(); a.newLevel();
+  a.press("menu"); a.press("file:save"); a.press("menu"); a.press("file:quit");
+  const idx = a.app.getNames().length - 1, card = menuLayout(a.app.getNames().length).cards[idx];
+  a.gameTap(...a.mid(card.edit));
+  assert.equal(a.app.getMode(), "edit"); assert.equal(a.S().doc.id, a.app.getNames()[idx]);
+  a.press("menu"); a.press("file:quit");
+  a.gameTap(...a.mid(menuLayout(a.app.getNames().length).cards[idx]));
+  assert.equal(a.app.getMode(), "play"); assert.equal(a.app.getLevel().id, a.app.getNames()[idx]);
+});
+
+test("640 × 360 : l'éditeur s'ouvre et tous ses boutons font au moins 48 dp et tiennent à l'écran", () => {
+  const a = makeApp({ w: 640, h: 360 }); a.newLevel();
+  a.press("cat:robots");
+  for (const b of [...a.S().describe().top, ...a.S().describe().column, ...a.S().describe().popup.items]) {
+    assert.ok(b.rect.w >= 48 && b.rect.h >= 48, b.id);
+    assert.ok(b.rect.x >= 0 && b.rect.y >= 0 && b.rect.x + b.rect.w <= 640 && b.rect.y + b.rect.h <= 360, b.id + " " + JSON.stringify(b.rect));
+  }
 });

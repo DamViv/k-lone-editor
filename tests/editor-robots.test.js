@@ -94,8 +94,11 @@ function stations(M) {
   const last = M.Rb.stationBodyState(one, "s2", "RUNNER", false);
   assert.ok(!last.ok && last.reasons[0], "dernier corps : grisé avec la raison");
   // pré-imprimé : au moins un, parmi les corps de la station
-  assert.ok(!M.R.valueState(d, "station.pre", null, { station: d.stations[0] }).ok, "retirer le dernier pré-imprimé : grisé");
-  refused(() => M.Rb.setStationPre(d, "s1", null), "dernier pré-imprimé refusé");
+  // démarrage sans robot : retirer le dernier pré-imprimé est permis s'il reste une impression au départ, grisé sinon
+  ok(M.Rb.setStationPre(d, "s1", null), "aucun pré-imprimé, réserve 3 : démarrage figé accepté");
+  const empty = M.Rb.setBudgetTotal(d, 0);
+  assert.ok(!M.R.valueState(empty, "station.pre", null, { station: empty.stations[0] }).ok, "aucun pré-imprimé avec une réserve à 0 : grisé");
+  refused(() => M.Rb.setStationPre(empty, "s1", null), "aucun pré-imprimé avec une réserve à 0 : refusé");
   refused(() => M.Rb.setStationPre(d, "s1", "SHIELD"), "pré-imprimé hors des corps de la station refusé");
   d = M.Rb.setStationPre(d, "s2", "VACUUM");
   d = M.Rb.setStationPre(d, "s1", null);
@@ -195,7 +198,8 @@ function gravityCarcasses(M) {
   assert.ok([...n.stations, ...n.checkpoints].every((p) => p.gravity === undefined), "gravité normale : champ retiré");
   const mixed = structuredClone(d); delete mixed.stations[1].gravity;
   assert.equal(M.Rb.levelGravity(mixed), "MIXED");
-  assert.ok(!loads(mixed).ok, "deux sens avec plusieurs robots : le chargeur refuse (l'éditeur ne l'écrit pas)");
+  assert.ok(loads(mixed).ok, "stations au sol et au plafond : permis (gravité par station, 21/12/2026)");
+  assert.ok(!loads({ ...mixed, tether: { length: 400 } }).ok, "… mais pas encore avec le fil");
   for (const v of [1, 12]) ok(M.Rb.setMaxCarcasses(d, v), `carcasses ${v}`);
   for (const v of [0, 13, 2.5]) refused(() => M.Rb.setMaxCarcasses(d, v), `carcasses ${v} refusées`);
 }

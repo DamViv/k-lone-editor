@@ -28,6 +28,7 @@
 // Événements en plus (Phase 5) : triggerFired {id, by}, trapChanged {id, trapType, state},
 // cleanerState {id, state}.
 
+import { dirOf } from "./sense.js";
 import { REPRINT_TICKS, MAX_CARCASSES, QUOTA_FADE_TICKS, GAME_RULES, EXIT_INSET } from "./constants.js";
 import { tetherBeginTick, tetherEndTick } from "./tether.js";
 import { INPUT, SELECT_MASK, selectBit, PRINTER_MASK, printerBit, swapLeftRight } from "./input.js";
@@ -89,9 +90,16 @@ export function selectPrinter(state, level, i, events) {
 export function createGame(level, events = []) {
   const state = createInitialState(level);
   if (level.stations) state.printer = level.stations.findIndex((s) => s.pre !== null);   // stations : on part de celle du 1er pré-imprimé
-  spawnAt(state, level, events, true);
+  const empty = !!level.stations && state.printer < 0;
+  if (empty) {
+    // DÉMARRAGE SANS ROBOT (21/12/2026) : aucun pré-imprimé ; la partie démarre FIGÉE (WAITING) jusqu'au premier ordre
+    // d'impression, qui compte dans la réserve. Gravité de la première station (une seule pour tout le niveau).
+    state.printer = 0;
+    state.gravityDir = level.printers[0].gravity || 1;
+  } else spawnAt(state, level, events, true);
   if (level.squad) createSquad(state, level);       // robots multiples : les robots en veille déjà posés dans le niveau
   if (level.stations) createStations(state, level); // stations : robot du départ relié à sa station, autres pré-imprimés en veille
+  if (empty) { state.phase = "WAITING"; events.push({ type: "stationsWaiting", tick: state.tick }); }
   if (level.loops) state.prevRec = false;           // BOUCLES : front montant de REC (champ absent ailleurs : hashes inchangés)
   return state;
 }
@@ -166,7 +174,7 @@ export function stepGame(state, level, input, events) {
 
 /** Un tick (corps de stepGame). */
 function stepTick(state, level, input, events) {
-  if (state.gravityDir < 0) input = swapLeftRight(input);       // gravité inversée au début du tick : ◀ ▶ échangés (input.js)
+  if (dirOf(state, state.robot) < 0) input = swapLeftRight(input);   // SENS PAR CORPS : celui du robot contrôlé       // gravité inversée au début du tick : ◀ ▶ échangés (input.js)
   if (state.phase === "WON" || state.phase === "LOST") return; // partie figée après la victoire, ou quand l'équipe finie est épuisée
   if (state.phase === "WAITING") {                             // STATIONS : plus aucun robot, on attend le choix (monde figé, tick inchangé)
     const prHeld = input & PRINTER_MASK, selHeld = input & SELECT_MASK;

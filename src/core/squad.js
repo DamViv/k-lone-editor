@@ -18,6 +18,7 @@
 //  - PORTAGE avec INERTIE (13/12/2026) : un passager (robot ou carcasse) dont le centre est au-dessus de son support le suit, avec
 //    une adhérence limitée : départ, arrêt, mur sont sûrs ; un demi-tour franc le fait glisser et tomber (voir stepCarry).
 
+import { dirOf } from "./sense.js";
 import { LAYER } from "./layers.js";
 import { getChassis } from "./chassis.js";
 import { stepRobot, isOutOfBounds, convertToCarcass, removeRobot } from "./robot.js";
@@ -157,10 +158,10 @@ export function carrySnapshot(state) {
     x0.set(b, b.x);
     if (b.phase === "CLEANING") continue;                // tenue par un Nettoyeur
     if (b.loop) continue;                                // BOUCLES : un robot rejoué n'est jamais porté (il est sur rail)
-    const s = supportOf(bodies, b, state.gravityDir);
+    const s = supportOf(bodies, b, dirOf(state, b));
     if (s && centered(b, s)) pairs.push([b, s]);
   }
-  pairs.sort((p, q) => (state.gravityDir > 0 ? q[1].y + q[1].h - (p[1].y + p[1].h) : p[1].y - q[1].y) || p[0].id - q[0].id);
+  pairs.sort((p, q) => (edgeKey(state, p[1]) - edgeKey(state, q[1])) || p[0].id - q[0].id);
   return { x0, pairs };
 }
 
@@ -256,7 +257,7 @@ export function stepCrush(state, events, level = null) {
       if (b.crush >= CRUSH_TICKS) dead.push(b);
     } else if (b.crush !== undefined) delete b.crush;
   });
-  dead.sort((a, b) => (state.gravityDir > 0 ? b.y + b.h - (a.y + a.h) : a.y - b.y) || a.id - b.id);
+  dead.sort((a, b) => (edgeKey(state, a) - edgeKey(state, b)) || a.id - b.id);
   for (const b of dead) {
     if (b === state.robot) { convertToCarcass(state, "CRUSH", events, level); continue; }
     const n = events.length;
@@ -264,3 +265,6 @@ export function stepCrush(state, events, level = null) {
     for (let k = n; k < events.length; k++) if (events[k].type === "robotDied") events[k].idle = true;
   }
 }
+
+/** Ordre « le plus près de son sol d'abord », par corps (sens par corps) : pieds les plus bas, ou tête la plus haute à l'envers. */
+function edgeKey(state, b) { return dirOf(state, b) > 0 ? -(b.y + b.h) : b.y; }

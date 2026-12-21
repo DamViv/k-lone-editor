@@ -8,9 +8,6 @@ import { laserBeam, DOOR_CLOSE_TICKS } from "../src/core/traps.js";
 import { px } from "../src/core/constants.js";
 import { INPUT } from "../src/core/input.js";
 import { newLevelDoc, createEditorModel, validateDoc, surfaceBelow } from "../src/editor/model.js";
-import { createEditorController } from "../src/editor/controller.js";
-import { createEditorPainter } from "../src/editor/draw.js";
-import { editorLayout } from "../src/editor/ui.js";
 
 const BASE = {
   id: "g", width: 1280, entry: { x: 80, y: 600 }, exit: { x: 1200, y: 560, w: 40, h: 80 },
@@ -127,23 +124,6 @@ test("éditeur : un bouton traversable relié à un piège est signalé (il ne m
   assert.ok(!validateDoc(m.doc).warnings.some((w) => /traversable/.test(w)));
   m.cycleProperty(p, "ghost");
   assert.ok(validateDoc(m.doc).warnings.some((w) => /traversable : il ne s'enfoncera jamais/.test(w)));
-});
-
-test("éditeur : les éléments traversables sont repérés (étiquette « TRAVERSABLE »), cumulables avec « CACHÉ »", () => {
-  const texts = (m) => {
-    const out = [];
-    const ctx = new Proxy({}, { get: (t, k) => (k in t ? t[k] : k === "fillText" ? (s) => out.push(s) : () => ({ addColorStop() {} })), set: (t, k, v) => { t[k] = v; return true; } });
-    const ctl = createEditorController(m, { toast() {} }), painter = createEditorPainter();
-    painter.setView({ model: m, ctl, layout: editorLayout({ panel: null, canUndo: false, canRedo: false, hasSelection: false, canDelete: false, tool: "select", props: [], validated: false, doc: m.doc, info: [], linking: false }), validated: false, now: 0 });
-    painter.world(ctx, { x: 0, y: 0, zoom: 1 });
-    return out;
-  };
-  const m = fresh();
-  assert.ok(!texts(m).includes("TRAVERSABLE"));
-  const t = m.addTerrain({ x: 300, y: 500, w: 100, h: 40 }); m.cycleProperty(t, "ghost");
-  assert.ok(texts(m).includes("TRAVERSABLE") && !texts(m).includes("CACHÉ"));
-  m.cycleProperty(t, "visible");
-  assert.ok(texts(m).includes("TRAVERSABLE") && texts(m).includes("CACHÉ"), "un passage secret : caché ET traversable");
 });
 
 test("niveau partagé : `ghost` survit à l'export / l'import", async () => {

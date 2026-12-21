@@ -13,9 +13,6 @@ import { rayWindows, RAY_VISIBLE } from "../src/render/gateAnim.js";
 import { buildTerrain } from "../src/render/scenery.js";
 import { createRenderer } from "../src/render/renderer.js";
 import { newLevelDoc, createEditorModel, validateDoc, TEMPO_STEPS } from "../src/editor/model.js";
-import { createEditorController } from "../src/editor/controller.js";
-import { createEditorPainter } from "../src/editor/draw.js";
-import { editorLayout } from "../src/editor/ui.js";
 
 /** Faux contexte 2D : accepte tout, et appelle `onGradient` à chaque dégradé créé. */
 function mockCtx(onGradient = () => {}) {
@@ -239,21 +236,6 @@ test("éditeur : VISIBLE bascule caché/visible pour un bloc, un piège et un bo
   const lv = buildLevel(m.doc, { allowEmptyPlates: true });
   assert.ok(lv.terrain.at(-1).hidden && lv.traps[0].hidden && lv.plates[0].hidden);
   m.cycleProperty(t, "visible"); assert.equal(m.doc.terrain[t.index].hidden, undefined, "redevient visible (le champ disparaît)");
-});
-
-test("éditeur : un élément caché est repéré (pointillé + étiquette « CACHÉ ») ; un niveau sans élément caché n'a aucune étiquette", () => {
-  const draw = (m) => {
-    const texts = [];
-    const ctx = new Proxy({}, { get: (t, k) => (k in t ? t[k] : k === "fillText" ? (s) => texts.push(s) : () => ({ addColorStop() {} })), set: (t, k, v) => { t[k] = v; return true; } });
-    const ctl = createEditorController(m, { toast() {} }), painter = createEditorPainter();
-    painter.setView({ model: m, ctl, layout: editorLayout({ panel: null, canUndo: false, canRedo: false, hasSelection: false, canDelete: false, tool: "select", props: [], validated: false, doc: m.doc, info: [], linking: false }), validated: false, now: 0 });
-    painter.world(ctx, { x: 0, y: 0, zoom: 1 });
-    return texts;
-  };
-  const m = fresh();
-  assert.ok(!draw(m).includes("CACHÉ"));
-  const t = m.addTerrain({ x: 300, y: 500, w: 100, h: 40 }); m.cycleProperty(t, "visible");
-  assert.ok(draw(m).includes("CACHÉ"));
 });
 
 test("niveau partagé : tempo et éléments cachés survivent à l'export / l'import en texte", async () => {

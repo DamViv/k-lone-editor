@@ -151,6 +151,7 @@ function mockCtx() {
       if (p === "__log") return log;
       if (p === "__reset") return () => { log.calls = {}; log.args = {}; };
       if (p === "createRadialGradient" || p === "createLinearGradient") return () => ({ addColorStop() {} });
+      if (p === "measureText") return (t) => ({ width: String(t).length * 7 });
       if (p in target) return target[p];
       return (...a) => { log.calls[p] = (log.calls[p] || 0) + 1; (log.args[p] ||= []).push(a); };
     },

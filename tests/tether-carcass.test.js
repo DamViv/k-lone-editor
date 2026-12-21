@@ -151,7 +151,7 @@ function checkNoFields(E) {
   const bad = [];
   for (const f of fs.readdirSync(LEVELS).filter((n) => n.endsWith(".json") && n !== "campaign.json")) {
     const raw = JSON.parse(fs.readFileSync(path.join(LEVELS, f), "utf8"));
-    if (raw.tether) continue;
+    if ((raw.tether || (raw.stations || []).some((st) => typeof st.tether === "number"))) continue;   // fil par station : une station à fil suffit
     const streams = raw.declaredSolution ? [E.unrle(raw.declaredSolution)] : [];
     if (raw.stations) streams.push([...rep(30, E.INPUT.RIGHT), E.INPUT.SUICIDE, ...rep(20, 0), E.INPUT.PRINTER0 | E.INPUT.SELECT0, ...rep(60, E.INPUT.RIGHT), E.INPUT.SUICIDE, ...rep(40, 0)]);
     for (const st of streams) {
@@ -337,7 +337,7 @@ const DEFECTS = [
   ["fil non conservé", checkHeld, [["tether.js", TIE_GUARD, "  return;\n"]]],
   ["wrap perdu", checkHeld, [["tether.js", "  if (robot.wrap) carcass.wrap = robot.wrap.map((w) => w.slice());\n", ""]]],
   // défaut : le fil posé sur toute carcasse d'un niveau à STATIONS, même sans fil
-  ["champs sur un niveau sans fil", checkNoFields, [["tether.js", TIE_GUARD, "  if (!state.stations) return;\n"]]],
+  ["champs sur un niveau sans fil", checkNoFields, [["tether.js", TIE_GUARD, "  if (!state.stations) return;\n"], ["tether.js", "  if (i < 0 || stationTether(level, i) === null) return;               // station sans fil : carcasse libre, sans fil gris\n", "  if (i < 0) return;\n"]]],
   ["carcasse nettoyable", checkNotCleaned, [["cleaners.js", "return c.tie === undefined && c.purgeable", "return c.purgeable"]]],
   ["arc non terminé (figée sur place)", checkArc, [["tether.js", "  if (robot.hung) carcass.hung = true;\n  else if (robot.swing) { carcass.swing = robot.swing.slice(); carcass.vx = robot.vx; carcass.vy = robot.vy; }\n", "  if (robot.hung || robot.swing) carcass.hung = true;\n"]]],
   ["carcasse poussée", checkNotPushed, [["carcasses.js", "blocker.loop || blocker.hung || blocker.swing ||", "blocker.loop ||"]]],

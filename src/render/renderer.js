@@ -23,10 +23,13 @@ import { drawBot } from "./robots.js";
 import { ropeView, beads, hookGeometry, spoolGeometry, spoolTurns, ROPE, heldRopeViews } from "./tether.js";
 import { stationView, stationGeometry, drawStationExtras, createSilhouettes, stationState, STATION_LOOK, stationFlipped, stationAxis } from "./stations.js";
 import { inGravityFrame } from "./flip.js";
+import { dirOf } from "../core/sense.js";
+import { stationTether } from "../core/tether.js";
 import { anyPrintable } from "../core/stations.js";
 import { printerUnlocked } from "../core/game.js";
 import { REPRINT_FLIGHT_TICKS, REPRINT_PRINT_TICKS } from "../core/constants.js";
 import { menuLayout, hitMenu as hitMenuAt, winLayout, hitWin as hitWinAt } from "./menu.js";
+import { emptyTarget, enterEmptyView, leaveEmptyView } from "./camera.js";
 import { createCamera, updateCamera, setCameraView, viewStep, nextZoom, overviewZoom, viewSize, SCREEN_W, SCREEN_H, beginGesture, endGesture, glideToTarget, panCamera, pinchCamera, recenterCamera, screenToWorld, centerCameraOn } from "./camera.js";
 import { miniFrame, mapToWorld } from "./minimap.js";
 import { REPRINT_TICKS, MAX_CARCASSES } from "../core/constants.js";
@@ -770,7 +773,8 @@ export function createRenderer(ctx, opts = {}) {
   // GRAVITÉ (G3) : niveaux à plusieurs robots : flèche ↕ FIXE au milieu de la colonne d'un inverseur qui retournerait TOUT le
   // niveau (pas d'animation : lisible en mouvement réduit) ; liseré sombre pour se détacher du rayon.
   function drawInverterSign(def, ts, st) {
-    if (!ts.active || st.gravityDir === def.gate.gravity) return;
+    const g = st.robot ? dirOf(st, st.robot) : st.gravityDir;             // SENS PAR CORPS : celui du robot contrôlé
+    if (!ts.active || g === def.gate.gravity) return;
     const r = def.rect, cx = (r.x + r.w / 2) * S, a = (def.gate.dir === "UP" ? r.y : r.y + r.h) * S, b = def.gate.surfaceY * S;
     const my = (a + b) / 2, L = Math.min(26, Math.abs(b - a) / 2 - 4);
     if (L < 8) return;
@@ -778,6 +782,10 @@ export function createRenderer(ctx, opts = {}) {
     ctx.save(); ctx.lineCap = "round"; ctx.lineJoin = "round";
     path(); ctx.lineWidth = 6; ctx.strokeStyle = "rgba(4,6,14,0.9)"; ctx.stroke();
     path(); ctx.lineWidth = 2.5; ctx.strokeStyle = "#ffffff"; ctx.stroke();
+    if (def.gate.scope === "LOCAL") {                                      // INVERSEUR LOCAL : un CADRE autour de la flèche (« ce corps seulement »)
+      ctx.lineWidth = 5; ctx.strokeStyle = "rgba(4,6,14,0.9)"; ctx.strokeRect(cx - 12, my - L - 4, 24, 2 * L + 8);
+      ctx.lineWidth = 2; ctx.strokeStyle = "#ffffff"; ctx.strokeRect(cx - 12, my - L - 4, 24, 2 * L + 8);
+    }
     ctx.restore();
   }
   function drawInverter(u, p, w, S_) {
@@ -792,7 +800,7 @@ export function createRenderer(ctx, opts = {}) {
       L = u.gate.surfaceY * S,
       D = p.active,
       x = W ? -1 : 1,
-      B = D && w.gravityDir !== u.gate.gravity,
+      B = D && (w.robot ? dirOf(w, w.robot) : w.gravityDir) !== u.gate.gravity,
       X = Math.max(O * 0.75, 30),
       G = B ? 0.5 : D ? 0.2 : 0.07,
       j = (J) => "rgba(255,63,168," + J + ")";
@@ -868,14 +876,14 @@ export function createRenderer(ctx, opts = {}) {
       // Le robot est VISIBLE tout le long du trajet et SE RETOURNE seul (de la tête en haut à la tête en bas) ; seul le rayon n'est visible qu'aux deux bouts.
       ctx.translate(cx, cy);
       ctx.rotate(Math.sin(p * Math.PI * 2) * 0.18);                       // un léger balancement pendant le retournement
-      ctx.scale(1, Math.cos(p * Math.PI));                                 // 1 -> 0 (de profil) -> -1 (retourné)
+      ctx.scale(1, (dirOf(state, r) < 0 ? -1 : 1) * Math.cos(p * Math.PI));   // 1 -> 0 (de profil) -> -1 (retourné) ; parti tête en bas : l'inverse
       ctx.translate(-cx, -cy);
       pinkGlow(cx, cy, 70, 0.35);
       drawBot(ctx, cx, y + h, r.chassis, pose, { flip: false, sx: 1, sy: 1, now, id: r.id });
     } else {
       const pr = p < 0.5 ? portalPhase(p / 0.5, true) : portalPhase((p - 0.5) / 0.5, false);        // portail : il reste DEBOUT, il s'efface dans le flash (entrée) ou apparaît dedans (sortie)
       if (pr.robotAlpha <= 0.01) { ctx.restore(); return; }
-      const flip = state.gravityDir < 0;
+      const flip = dirOf(state, r) < 0;                                   // SENS PAR CORPS
       ctx.globalAlpha = pr.robotAlpha;
       glow("blue", cx, cy, 50, 0.3 * pr.robotAlpha);
       drawBot(ctx, cx, flip ? y : y + h, r.chassis, pose, { flip, sx: 1, sy: 1, now, id: r.id });
@@ -1238,9 +1246,12 @@ export function createRenderer(ctx, opts = {}) {
   }
   // FIL : bobines des stations, puis fils de tous les robots vivants (aucun piquet de portée : retirés le 16/12/2026).
   function drawTethers(u, level) {
-    const live = [...(u.others || []), u.robot].filter(Boolean), Lmax = level.tether.length;
-    // bobines : une par station ; les tours restants montrent la longueur encore disponible (forme, pas couleur)
+    const live = [...(u.others || []), u.robot].filter(Boolean);
+    // bobines : une par station À FIL (fil par station : une station sans fil n'en a pas) ; les tours restants montrent la
+    // longueur encore disponible de SON fil (forme, pas couleur)
     level.stations.forEach((s, i) => {
+      const Lmax = stationTether(level, i);
+      if (Lmax === null) return;
       const id = u.stations[i].robot, b = id === null ? null : live.find((r) => r.id === id), v = b ? ropeView(u, level, b) : null;
       const g = spoolGeometry(level, i), turns = v ? spoolTurns(v.L, Lmax) : ROPE.spoolTurns;
       ctx.fillStyle = "rgba(4,6,14,0.85)"; ctx.beginPath(); ctx.arc(g.x, g.y, g.r + 1.5, 0, Math.PI * 2); ctx.fill();
@@ -1366,12 +1377,13 @@ export function createRenderer(ctx, opts = {}) {
       I = w.y * S,
       A = w.w * S,
       k = w.h * S,
-      O = u.gravityDir < 0,
+      G = dirOf(u, w),                                                    // SENS PAR CORPS : celui du robot dessiné
+      O = G < 0,
       R = CHASSIS[w.chassis] || CHASSIS.RUNNER,
-      $ = !w.onGround && w.vy * u.gravityDir > 0,
+      $ = !w.onGround && w.vy * G > 0,
       W = livePose(w.chassis, w, {
         now: p,
-        gravityDir: u.gravityDir,
+        gravityDir: G,
         speed: R.speed,
         squash: squash,
         pushing: isPushing(u, w),
@@ -1814,15 +1826,17 @@ export function createRenderer(ctx, opts = {}) {
     const top = 0;
     cam.viewH = SCREEN_H - top;
     if (cam.minZoom > cam.viewH / SCREEN_H && cam.minZoom <= 1) cam.minZoom = overviewZoom(cam);              // la vue d'ensemble doit pouvoir montrer TOUT le niveau
+    if (!cam.locked && (level.view || null) !== camViewSrc) { camViewSrc = level.view || null; setCameraView(cam, camViewSrc, viewStepPref); }   // vue fixe : au changement de niveau, en jeu seulement
     let target;
     if (state.robot) {
+      leaveEmptyView(cam);
       const r = state.robot;
       target = { x: (r.x + r.w / 2) * S, y: (r.y + r.h / 2) * S, facing: r.facing, moving: r.vx !== 0 };
       lastTarget = target;
-    } else if (state.phase === "REPRINTING") target = { x: state.spawn.x * S + 12, y: state.spawn.y * S + 20, facing: 1, moving: false };
+    } else if (state.phase === "REPRINTING") { leaveEmptyView(cam); target = { x: state.spawn.x * S + 12, y: state.spawn.y * S + 20, facing: 1, moving: false }; }
+    else if (!lastTarget && level.stations) { enterEmptyView(cam); target = emptyTarget(cam, level.stations.map((s) => ({ x: s.spawn.x * S + 12, y: s.spawn.y * S + 20 }))); }   // DÉPART SANS ROBOT : vue d'ensemble sur les stations (camera.js)
     else target = { ...(lastTarget || { x: SCREEN_W / 2, y: cam.viewH / 2, facing: 1, moving: false }), idle: true };   // aucun robot à suivre (attente) : la vue libre ne revient pas d'elle-même
     lastWorld = { w: Math.max(level.width * S, SCREEN_W), h: SCREEN_H };
-    if (!cam.locked && (level.view || null) !== camViewSrc) { camViewSrc = level.view || null; setCameraView(cam, camViewSrc, viewStepPref); }   // vue fixe : au changement de niveau, en jeu seulement
     updateCamera(cam, target, dt, lastWorld);
     ctx.clearRect(0, 0, 1280, SCREEN_H);
     ctx.save();

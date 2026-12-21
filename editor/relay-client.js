@@ -40,3 +40,14 @@ export async function saveLevel(doc, replace, mtime) {
   try { body = await r.json(); } catch (_) { body = { ok: false, error: "Réponse illisible du serveur." }; }
   return { status: r.status, ...body };
 }
+
+/**
+ * Adresses IPv4 du PC sur le réseau local (pour « Voir sur téléphone »).
+ * @returns {Promise<string[]>}
+ */
+export async function lanAddresses() {
+  const r = await fetch(`${RELAY}/address`, { cache: "no-store" });
+  const b = await r.json();
+  if (!r.ok) throw new Error(b.error || "Adresses du PC illisibles.");
+  return b.addresses || [];
+}

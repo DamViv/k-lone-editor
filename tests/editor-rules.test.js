@@ -44,6 +44,12 @@ const trapOf = (d, id) => d.traps.find((t) => t.id === id);
 const stationOf = (d, id) => d.stations.find((s) => s.id === id);
 const setTrapParam = (k) => (d, v, c) => { const n = clone(d); const t = trapOf(n, c.trap.id); t.params = { ...(t.params || {}), [k]: v }; return n; };
 
+/** Comme st(), avec un plafond (dessous à y 40). */
+const stc = (n = 1, extra = {}) => { const d = st(n, extra); d.terrain.push({ x: 0, y: 0, w: 1280, h: 40 }); return d; };
+/** Deux stations, la seconde au plafond. */
+const mixed = () => { const d = stc(2); d.stations[1].gravity = -1; return d; };
+/** Inverseur ↑ posé sur le sol, plafond en face. */
+const INV = () => ({ id: "i1", type: "INVERTER", rect: { x: 600, y: 632, w: 44, h: 8 }, params: { dir: "UP" } });
 const TEAM = { mode: "FREE", bodies: ["RUNNER"] };
 const addStation = (d) => { const n = clone(d), k = (n.stations || []).length; n.stations = [...(n.stations || []), station(k, k === 0)]; n.budget = n.budget || { total: 3 }; return n; };
 const addPortals = (d) => withTraps(clone(d), portalPair());
@@ -68,10 +74,18 @@ const CASES = {
     blocked: { doc: (() => { const d = st(2, { checkpoints: cps(1) }); d.stations[1].unlock = "c1"; return d; })(), value: "RUNNER", ctx: (d) => ({ station: stationOf(d, "s2") }) },
     allowed: { doc: st(2, { checkpoints: cps(1) }), value: "RUNNER", ctx: (d) => ({ station: stationOf(d, "s2") }) },
     apply: (d, v, c) => { const n = clone(d); stationOf(n, c.station.id).pre = v; return n; } },
-  "station-last-pre": { key: "station.pre",
-    blocked: { doc: st(2), value: null, ctx: (d) => ({ station: stationOf(d, "s1") }) },
-    allowed: { doc: (() => { const d = st(2); d.stations[1].pre = "RUNNER"; return d; })(), value: null, ctx: (d) => ({ station: stationOf(d, "s1") }) },
+  "station-start": { key: "station.pre",
+    blocked: { doc: st(2, { budget: { total: 0 } }), value: null, ctx: (d) => ({ station: stationOf(d, "s1") }) },
+    allowed: { doc: st(2), value: null, ctx: (d) => ({ station: stationOf(d, "s1") }) },
     apply: (d, v, c) => { const n = clone(d); delete stationOf(n, c.station.id).pre; return n; } },
+  "station-unlock-start": { key: "station.unlock",
+    blocked: { doc: (() => { const d = st(1, { checkpoints: cps(1) }); delete d.stations[0].pre; return d; })(), value: "c1", ctx: (d) => ({ station: stationOf(d, "s1") }) },
+    allowed: { doc: (() => { const d = st(2, { checkpoints: cps(1) }); delete d.stations[0].pre; return d; })(), value: "c1", ctx: (d) => ({ station: stationOf(d, "s2") }) },
+    apply: (d, v, c) => { const n = clone(d); stationOf(n, c.station.id).unlock = v; return n; } },
+  "budget-start": { key: "budget.total",
+    blocked: { doc: (() => { const d = st(1); delete d.stations[0].pre; return d; })(), value: 0 },
+    allowed: { doc: (() => { const d = st(1); delete d.stations[0].pre; return d; })(), value: 1 },
+    apply: (d, v) => ({ ...d, budget: { ...d.budget, total: v } }) },
   "station-unlock": { key: "station.unlock",
     blocked: { doc: st(2, { checkpoints: cps(1) }), value: "c1", ctx: (d) => ({ station: stationOf(d, "s1") }) },
     allowed: { doc: st(2, { checkpoints: cps(1) }), value: "c1", ctx: (d) => ({ station: stationOf(d, "s2") }) },
@@ -87,6 +101,29 @@ const CASES = {
     blocked: { doc: squad(1, { checkpoints: cps(1) }), value: -1, ctx: () => ({ printer: { kind: "checkpoint", id: "c1" } }) },
     allowed: { doc: one({ checkpoints: cps(1) }), value: -1, ctx: () => ({ printer: { kind: "checkpoint", id: "c1" } }) },
     apply: (d, v, c) => { const n = clone(d); n.checkpoints.find((k) => k.id === c.printer.id).gravity = v; return n; } },
+  // GRAVITÉ PAR STATION et INVERSEUR LOCAL (21/12/2026)
+  "station-gravity-mixed": { key: "station.gravity",
+    blocked: { doc: stc(2, { tether: { length: 400 } }), value: -1, ctx: (d) => ({ station: stationOf(d, "s2") }) },
+    allowed: { doc: stc(2), value: -1, ctx: (d) => ({ station: stationOf(d, "s2") }) },
+    apply: (d, v, c) => { const n = clone(d); stationOf(n, c.station.id).gravity = v; return n; } },
+  "tether-mixed": { what: "tether", blocked: mixed(), allowed: stc(2), apply: (d) => ({ ...d, tether: { length: 400 } }) },
+  "loops-mixed": { what: "loops", blocked: mixed(), allowed: stc(2), apply: (d) => ({ ...d, loops: { maxTicks: 300 } }) },
+  "station-tether-mixed": { key: "station.tether",
+    blocked: { doc: mixed(), value: 400, ctx: (d) => ({ station: stationOf(d, "s1") }) },
+    allowed: { doc: stc(2), value: 400, ctx: (d) => ({ station: stationOf(d, "s1") }) },
+    apply: (d, v, c) => { const n = clone(d); stationOf(n, c.station.id).tether = v; return n; } },
+  "inverter-local-robots": { key: "inverter.scope",
+    blocked: { doc: withTraps(ceil(), [INV()]), value: "LOCAL", ctx: (d) => ({ trap: trapOf(d, "i1") }) },
+    allowed: { doc: withTraps(stc(1), [INV()]), value: "LOCAL", ctx: (d) => ({ trap: trapOf(d, "i1") }) },
+    apply: setTrapParam("scope") },
+  "inverter-local-tether": { key: "inverter.scope",
+    blocked: { doc: withTraps(stc(1, { tether: { length: 400 } }), [INV()]), value: "LOCAL", ctx: (d) => ({ trap: trapOf(d, "i1") }) },
+    allowed: { doc: withTraps(stc(1, { tether: { length: 400 } }), [INV()]), value: "TOTAL", ctx: (d) => ({ trap: trapOf(d, "i1") }) },
+    apply: setTrapParam("scope") },
+  "inverter-local-loops": { key: "inverter.scope",
+    blocked: { doc: withTraps(stc(1, { loops: { maxTicks: 300 } }), [INV()]), value: "LOCAL", ctx: (d) => ({ trap: trapOf(d, "i1") }) },
+    allowed: { doc: withTraps(stc(1, { loops: { maxTicks: 300 } }), [INV()]), value: "TOTAL", ctx: (d) => ({ trap: trapOf(d, "i1") }) },
+    apply: setTrapParam("scope") },
   // vue
   "view-bounds": { key: "view", blocked: { doc: one(), value: { x: 0, y: 0, w: 1280, h: 700 } }, allowed: { doc: one(), value: { x: 0, y: 0, w: 1280, h: 720 } }, apply: (d, v) => ({ ...d, view: v }) },
   // boucles, portails, fil
@@ -99,6 +136,16 @@ const CASES = {
   "tether-loops": { what: "tether", blocked: st(1, { loops: {} }), allowed: st(1), apply: (d) => ({ ...d, tether: { length: 400 } }) },
   "tether-portals": { what: "tether", blocked: addPortals(st(1)), allowed: st(1), apply: (d) => ({ ...d, tether: { length: 400 } }) },
   "tether-gravityEvents": { what: "tether", blocked: st(1, { gravityEvents: [{ tick: 60 }] }), allowed: st(1, { gravityEvents: [] }), apply: (d) => ({ ...d, tether: { length: 400 } }) },
+  // fil par station (21/12/2026)
+  "tether-all-free": { what: "tether", blocked: (() => { const d = st(1); d.stations[0].tether = null; return d; })(), allowed: st(1), apply: (d) => ({ ...d, tether: { length: 400 } }) },
+  "station-tether-loops": { key: "station.tether", blocked: { doc: st(1, { loops: {} }), value: 300, ctx: (d) => ({ station: stationOf(d, "s1") }) },
+    allowed: { doc: st(1, { loops: {} }), value: null, ctx: (d) => ({ station: stationOf(d, "s1") }) }, apply: (d, v, c) => { const n = clone(d); stationOf(n, c.station.id).tether = v; return n; } },
+  "station-tether-portals": { key: "station.tether", blocked: { doc: addPortals(st(1)), value: 300, ctx: (d) => ({ station: stationOf(d, "s1") }) },
+    allowed: { doc: st(1), value: 300, ctx: (d) => ({ station: stationOf(d, "s1") }) }, apply: (d, v, c) => { const n = clone(d); stationOf(n, c.station.id).tether = v; return n; } },
+  "station-tether-gravityEvents": { key: "station.tether", blocked: { doc: st(1, { gravityEvents: [{ tick: 60 }] }), value: 300, ctx: (d) => ({ station: stationOf(d, "s1") }) },
+    allowed: { doc: st(1, { gravityEvents: [] }), value: 300, ctx: (d) => ({ station: stationOf(d, "s1") }) }, apply: (d, v, c) => { const n = clone(d); stationOf(n, c.station.id).tether = v; return n; } },
+  "station-tether-last": { key: "station.tether", blocked: { doc: st(1, { tether: { length: 400 } }), value: null, ctx: (d) => ({ station: stationOf(d, "s1") }) },
+    allowed: { doc: st(2, { tether: { length: 400 } }), value: null, ctx: (d) => ({ station: stationOf(d, "s1") }) }, apply: (d, v, c) => { const n = clone(d); stationOf(n, c.station.id).tether = v; return n; } },
   "gravityEvents-tether": { what: "gravityEvents", blocked: st(1, { tether: { length: 400 } }), allowed: st(1), apply: (d) => ({ ...d, gravityEvents: [{ tick: 60 }] }) },
   // pièges
   "door-closeFrom-trapdoor": { key: "door.closeFrom",
@@ -191,6 +238,7 @@ const BOUNDS = [
   ["maxCarcasses", one(), [0, 1, 5, 6, 12, 13, 2.5], (d, v) => ({ ...d, maxCarcasses: v })],
   ["loops.maxTicks", squad(1), [29, 30, 600, 601, 100.5], (d, v) => ({ ...d, loops: { maxTicks: v } })],
   ["tether.length", st(1), [39, 40, 2000, 2001, 400.5], (d, v) => ({ ...d, tether: { length: v } })],
+  ["station.tether", st(1), [39, 40, 2000, 2001, 400.5], (d, v) => { const n = clone(d); n.stations[0].tether = v; return n; }],
   ["budget.total", st(1), [-1, 0, 99, 100, 1.5], (d, v) => ({ ...d, budget: { total: v } })],
   ["power.threshold", door(), [0, 1, 8, 9, "ALL", 1.5, "TOUS"], (d, v) => { const n = clone(d); n.traps[0].params = { threshold: v }; return n; }],
   ["power.tempo", door(), [0, 0.5, 60, 60.5, -1], (d, v) => { const n = clone(d); n.traps[0].params = { tempo: v }; return n; }],

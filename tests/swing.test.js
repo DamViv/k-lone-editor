@@ -183,7 +183,7 @@ test("niveaux SANS fil : aucun champ swing ni hung, à aucun tick, en rejouant t
   let levels = 0, ticks = 0;
   for (const f of fs.readdirSync("levels").filter((n) => n.endsWith(".json") && n !== "campaign.json")) {
     const raw = JSON.parse(fs.readFileSync(`levels/${f}`, "utf8"));
-    if (raw.tether || !raw.declaredSolution) continue;
+    if ((raw.tether || (raw.stations || []).some((st) => typeof st.tether === "number")) || !raw.declaredSolution) continue;   // fil par station : une station à fil suffit
     const level = buildLevel(raw), s = createGame(level, []);
     for (const m of unrle(raw.declaredSolution)) {
       stepGame(s, level, m, []);

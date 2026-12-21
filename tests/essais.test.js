@@ -8,9 +8,9 @@ import { proveImpossible, goals } from "../tools/solver.js";
 
 const raw = (id) => JSON.parse(fs.readFileSync(new URL(`../levels/${id}.json`, import.meta.url), "utf8"));
 const load = (id) => buildLevel(raw(id));
-const ESSAIS = ["essai-porte-01", "essai-marche-01", "essai-gardien-01", "essai-leviers-01", "essai-duo-01", "essai-station-01", "essai-station-04", "essai-duo-02", "essai-station-02", "essai-station-03", "essai-station-05", "essai-boucle-01", "essai-fil-01", "essai-fil-02", "essai-gravite-01", "essai-gravite-02"];
+const ESSAIS = ["essai-porte-01", "essai-marche-01", "essai-gardien-01", "essai-leviers-01", "essai-duo-01", "essai-station-01", "essai-station-04", "essai-duo-02", "essai-station-02", "essai-station-03", "essai-station-05", "essai-boucle-01", "essai-fil-01", "essai-fil-02", "essai-fil-03", "essai-gravite-01", "essai-gravite-02", "essai-local-01"];
 // Stations : la marge est le budget restant après la solution ; essai-station-03 garde VOLONTAIREMENT une réimpression d'avance ; essai-station-04 (Atelier, démonstration) en garde 4.
-const STATION_MARGIN = { "essai-station-01": 0, "essai-station-02": 0, "essai-station-03": 1, "essai-station-04": 4, "essai-station-05": 4, "essai-fil-01": 0, "essai-fil-02": 6, "essai-gravite-01": 0 };   // Vitrine (05) : démonstration du défilement, garde ses 4 impressions ; Bac à fil (fil-02) : bac à sable, 6 libérations d'un robot figé
+const STATION_MARGIN = { "essai-station-01": 0, "essai-station-02": 0, "essai-station-03": 1, "essai-station-04": 4, "essai-station-05": 4, "essai-fil-01": 0, "essai-fil-02": 6, "essai-fil-03": 2, "essai-gravite-01": 0, "essai-local-01": 1 };   // Laisse courte (fil-03) : 1 impression utilisée, réserve de 2 = une impression d'avance pour l'essai   // Vitrine (05) : démonstration du défilement, garde ses 4 impressions ; Bac à fil (fil-02) : bac à sable, 6 libérations d'un robot figé
 const big = { maxNodes: 900000 };
 
 test("essais : dans la campagne (chapitre « Essais ») ; équipe SANS MARGE : autant de robots que la solution en utilise", () => {

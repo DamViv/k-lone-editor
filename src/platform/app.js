@@ -4,7 +4,7 @@
 
 import { createGame, stepGame, canSuicide, printerUnlocked } from "../core/game.js";
 import { stationView, byWeight } from "../render/stations.js";
-import { TETHER_INTRO } from "../render/tether.js";
+import { tetherIntro } from "../render/tether.js";
 import { buildLevel } from "../core/loader.js";
 import { LOGICAL_W, LOGICAL_H } from "../core/constants.js";
 import { createRenderer } from "../render/renderer.js";
@@ -24,6 +24,7 @@ import { createLostScreen } from "./lostscreen.js";
 import { createCustomStore, newCustomId, parseLevelText, isValidated } from "./custom.js";
 import { createTextModal } from "./textModal.js";
 import { createEditorSession } from "./editorSession.js";
+import { clientToSurface } from "../render/coords.js";
 import { newLevelDoc } from "../editor/model.js";
 import { rle, replay } from "../core/replay.js";
 
@@ -155,7 +156,7 @@ export function createApp(env, levelsJson, opts = {}) {
     renderer.consume(events);
     const hint = doc.getElementById && doc.getElementById("hint");     // aide du clavier : ce qui sert dans CE niveau
     if (hint) hint.textContent = keyHint(level);
-    if (level.tether) renderer.toast(TETHER_INTRO, 5);                // FIL : une phrase d'aide au début du niveau
+    if (level.tether) renderer.toast(tetherIntro(level), 5);                // FIL : une phrase d'aide au début du niveau
     save.setLast(level.id);
     renderer.setWinInfo({ hasNext: names.indexOf(name) + 1 < names.length, record: false, best: save.best(level.id) });
     if (layoutReady) layout();                       // le nombre de corps change d'un niveau à l'autre : la colonne de gauche aussi
@@ -256,6 +257,38 @@ export function createApp(env, levelsJson, opts = {}) {
   const query = (win.location && win.location.search) || "";
   const wanted = /[?&]level=([\w-]+)/.exec(query);                // le nom d'un niveau peut contenir des tirets (ex. "lab-01")
   loadLevel(wanted && levels[wanted[1]] ? wanted[1] : levelName);
+  if (import.meta.env && import.meta.env.DEV) {               // __klone-essai (sous Node, import.meta.env est absent) : TEST SANS APK (étape 5), serveur de dev seulement, absent de dist/
+    const essai = /[?&]essai=(perso-[a-z0-9-]+)/.exec(query);
+    if (essai) loadEssai(essai[1]);
+  }
+  /**
+   * ?essai=<id> (développement) : lit levels/perso/<id>.json par le relais du serveur de dev, le passe par l'import normal
+   * (mêmes refus, mêmes messages) et le joue AUSSITÔT, sans rien écrire dans « mes niveaux ». Un bouton « Ajouter à mes
+   * niveaux » l'y range ensuite, par la même voie que l'import d'un texte.
+   * @param {string} id
+   */
+  async function loadEssai(id) {
+    let text = "";
+    try {
+      const r = await fetch("/__editor-relay/level/" + encodeURIComponent(id), { cache: "no-store" });
+      text = await r.text();
+      if (!r.ok) throw new Error((JSON.parse(text) || {}).error || "lecture impossible");
+    } catch (e) { openMenu(); menuMessage = "Essai « " + id + " » : " + e.message; syncMenu(); return; }
+    const r = parseLevelText(text, allIds().filter((x) => x !== id));
+    if (!r.ok) { openMenu(); menuMessage = "Essai « " + id + " » : " + r.error; syncMenu(); return; }
+    registerCustom(r.doc);                                       // en mémoire seulement : rien dans neon-sacrifice:custom:v1
+    playLevel(names.indexOf(r.doc.id));
+    const b = win.document.createElement("button");
+    b.type = "button"; b.textContent = "Ajouter à mes niveaux";
+    b.style.cssText = "position:fixed;left:50%;top:8px;transform:translateX(-50%);z-index:50;min-height:48px;padding:8px 16px;font:600 16px system-ui;background:#141826;color:#e6e9f5;border:2px solid #39e0ff;border-radius:8px";
+    b.addEventListener("click", () => {
+      const again = parseLevelText(text, custom.ids());          // même voie que l'import d'un texte (id neuf si déjà pris)
+      if (!again.ok) { b.textContent = again.error; return; }
+      custom.put(again.doc); registerCustom(again.doc);
+      b.textContent = "✔ Ajouté à mes niveaux" + (again.validated ? " (validé)" : " (non validé)"); b.disabled = true;
+    });
+    win.document.body.append(b);
+  }
 
   // --- boutons tactiles ---
   // Zones tactiles TOLÉRANTES : le bouton le plus proche du doigt gagne (même légèrement à côté), et on peut glisser
@@ -327,12 +360,11 @@ export function createApp(env, levelsJson, opts = {}) {
   let layoutInfo = null;
   let screenLayout = null;                                     // plateau + commandes : le dernier résultat de computeScreenLayout
   // Gestes sur la zone de jeu : glisser = explorer, pincer / molette = zoomer, double-toucher = recentrer.
-  const toScreen = (cx, cy) => ({
-    x: ((cx - (layoutInfo ? layoutInfo.left : 0)) / (layoutInfo ? layoutInfo.cssW : LOGICAL_W)) * LOGICAL_W,
-    y: ((cy - (layoutInfo ? layoutInfo.top : 0)) / (layoutInfo ? layoutInfo.cssH : LOGICAL_H)) * LOGICAL_H,
-  });
+  // point CLIENT → px logiques (1280 × 720) du plateau : la conversion partagée (src/render/coords.js)
+  const toScreen = (cx, cy) => clientToSurface(layoutInfo ? { left: layoutInfo.left, top: layoutInfo.top, width: layoutInfo.cssW, height: layoutInfo.cssH } : { left: 0, top: 0, width: LOGICAL_W, height: LOGICAL_H }, { w: LOGICAL_W, h: LOGICAL_H }, cx, cy);
   session = createEditorSession({
     renderer, canvas, win, toScreen, custom, modal, existingIds: allIds,
+    viewport: () => ({ w: win.innerWidth, insets: readInsets() }),
     onTest: startTest,
     onSaved: (j) => { registerCustom(j); lastEdited = j.id; },
     onDeleted: (id) => { unregisterCustom(id); if (levelName === id) loadLevel(names[0]); },
@@ -370,7 +402,7 @@ export function createApp(env, levelsJson, opts = {}) {
     onDoubleTap: () => { if (!menuOpen && mode !== "edit" && sameContext()) renderer.view.recenter(); },
     // Un toucher bref sur une icône du bandeau du haut CHOISIT ce corps (consommé : ce n'est pas un double-toucher).
     onTap: (x, y) => {
-      if (mode === "edit") return true;                                                    // l'éditeur a ses propres gestes (src/editor/pointer.js)
+      if (mode === "edit") return true;                                                    // l'éditeur a ses propres gestes (src/platform/editorSession.js)
       if (!sameContext()) return true;                                                     // le geste a commencé ailleurs (autre mode) : on l'ignore
       if (menuOpen) { menuAction(renderer.hitMenu(x, y)); return true; }                  // l'écran de sélection absorbe tous les touchers
       const w = renderer.hitWin(state, x, y);
@@ -428,11 +460,11 @@ export function createApp(env, levelsJson, opts = {}) {
   function layout() {
     bubble.close();                                                              // rotation / redimensionnement : la station a bougé à l'écran
     // La BARRE DU HAUT (pleine largeur) et les COMMANDES (dans les marges) sont HORS du plateau : le jeu se cale dans ce qui reste.
-    // L'éditeur n'a ni barre ni commandes : il garde tout l'écran.
+    // L'éditeur n'a pas de commandes : sa propre barre (boutons DOM, editorBar.js) remplace celle du jeu, le plateau se cale dessous.
     // UN SEUL calcul (computeScreenLayout) donne le rectangle du plateau ET celui de chaque bouton : ils ne peuvent pas se contredire.
     const barOn = mode !== "edit", showCtl = touchVisible && barOn, ins = readInsets();
     const ordered = !!(level && level.team && level.team.mode === "ORDERED");   // équipe en ordre imposé : la file remplace les boutons de corps
-    screenLayout = computeScreenLayout(win.innerWidth, win.innerHeight, ins, { barH: barOn ? BAR_H : 0, controls: showCtl, robots: level && (level.squad || level.stations) ? squadButtonCount(level) : ordered ? 0 : ((level && level.roster) || []).length, queue: ordered ? level.team.bodies.length : 0 });
+    screenLayout = computeScreenLayout(win.innerWidth, win.innerHeight, ins, { barH: barOn ? BAR_H : session ? session.barHeight() : 0, controls: showCtl, robots: level && (level.squad || level.stations) ? squadButtonCount(level) : ordered ? 0 : ((level && level.roster) || []).length, queue: ordered ? level.team.bodies.length : 0 });
     lost.place(screenLayout.board);
     if (showCtl) {
       controls.place(screenLayout);

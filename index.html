@@ -33,6 +33,47 @@
       #controls .btn-rec.on { background: rgba(255, 77, 106, 0.35); }
       #controls .btn.off  { opacity: 0.3; }
 
+      /* ---- Éditeur du téléphone (src/platform/editorSession.js) : positions et tailles posées par le code (src/editor/phoneLayout.js) ---- */
+      .ped { position: fixed; inset: 0; z-index: 6; background: #070910; font-family: monospace; color: #e8fbff; -webkit-user-select: none; user-select: none; }
+      .ped.hidden, .ped .hidden { display: none !important; }
+      .ped-canvas { position: absolute; display: block; touch-action: none; }
+      .ped-ui { position: absolute; inset: 0; pointer-events: none; }
+      .ped-ui > * { pointer-events: auto; }
+      .ped-bar { position: absolute; background: linear-gradient(#0b1422, #070b14); border-bottom: 2px solid rgba(0, 207, 255, 0.6); box-sizing: border-box; }
+      .ped-btn { position: absolute; box-sizing: border-box; display: flex; flex-wrap: wrap; align-items: center; justify-content: center; column-gap: 6px; row-gap: 0; margin: 0; padding: 0 8px;
+        border-radius: 10px; border: 1.5px solid rgba(120, 150, 180, 0.6); background: rgba(8, 16, 26, 0.95); color: #e8fbff; font: bold 14px monospace; overflow: hidden; touch-action: manipulation; white-space: nowrap; }
+      .ped-btn .ped-ico { display: inline-flex; }
+      .ped-btn .ped-sub { width: 100%; text-align: center; font-size: 10px; font-weight: normal; color: #9fd8ff; }
+      .ped-btn .ped-why { width: 100%; font-size: 10px; font-weight: normal; color: #ffcf9a; overflow: hidden; text-overflow: ellipsis; }
+      .ped-btn.on { border: 3px solid #00CFFF; background: rgba(0, 70, 95, 0.95); text-decoration: underline; text-underline-offset: 3px; }   /* actif : bordure épaisse ET souligné */
+      .ped-btn.off { border-style: dashed; opacity: 0.6; }                                                                                   /* grisé : pointillé ET raison écrite */
+      .ped-btn.accent { background: #0d4a26; border: 2px solid #5cff9d; }
+      .ped-tool { justify-content: flex-start; font-weight: normal; text-overflow: ellipsis; }
+      .ped-tool .ped-label { overflow: hidden; text-overflow: ellipsis; max-width: 100%; }
+      .ped-tool .ped-sub { text-align: left; overflow: hidden; text-overflow: ellipsis; }
+      .ped-cat { font-size: 13px; }
+      .ped-cat .ped-label { display: flex; flex-direction: column; align-items: center; line-height: 1.15; }
+      .ped-item { justify-content: flex-start; text-align: left; }
+      .ped-act { background: rgba(4, 10, 20, 0.97); border: 2px solid #00CFFF; }
+      .ped-pop { position: absolute; box-sizing: border-box; background: rgba(4, 10, 20, 0.98); border: 2px solid rgba(0, 207, 255, 0.7); border-radius: 12px; }
+      .ped-msg { position: absolute; box-sizing: border-box; min-height: 40px; padding: 8px 10px; background: rgba(4, 8, 16, 0.92); border: 1.5px solid rgba(0, 207, 255, 0.6); border-radius: 10px; font: 13px monospace; white-space: normal; pointer-events: none !important; }
+      .ped-live { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
+      .ped-panel { position: absolute; box-sizing: border-box; overflow-y: auto; background: rgba(6, 12, 22, 0.98); border-left: 2px solid rgba(0, 207, 255, 0.6); padding: 0 10px 16px; touch-action: pan-y; font: 13px system-ui, sans-serif; }
+      .ped-panel-head { position: sticky; top: 0; z-index: 1; display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 4px 0; background: rgba(6, 12, 22, 0.98); }
+      .ped-panel-title { font: bold 15px monospace; color: #00CFFF; }
+      .ped-panel .ped-close { position: static; }
+      .ped-panel .props h2 { font: bold 15px monospace; color: #00CFFF; margin: 8px 0; }
+      .ped-panel .field { margin: 10px 0; }
+      .ped-panel .flabel { font-weight: bold; margin-bottom: 4px; }
+      .ped-panel .choice, .ped-panel .row { display: flex; flex-wrap: wrap; gap: 6px; }
+      .ped-panel button, .ped-panel input, .ped-panel select, .ped-panel textarea { box-sizing: border-box; min-height: 48px; min-width: 48px; font: 14px system-ui, sans-serif; color: #e8fbff; background: #0b1626; border: 1.5px solid #3d5066; border-radius: 8px; padding: 6px 10px; }
+      .ped-panel button.on, .ped-panel button[aria-pressed="true"] { border: 3px solid #00CFFF; font-weight: bold; }
+      .ped-panel button:disabled { border-style: dashed; opacity: 0.65; }
+      .ped-panel .why { display: block; font-size: 11px; color: #ffcf9a; }
+      .ped-panel label.num { display: flex; flex-direction: column; gap: 4px; margin: 8px 0; }
+      .ped-panel .small { font-size: 12px; } .ped-panel .dim { color: #8aa0b0; } .ped-panel .locked { color: #ffcf9a; }
+      .ped-panel pre.json { white-space: pre-wrap; font: 11px monospace; }
+      @media (prefers-reduced-motion: reduce) { .ped * { transition: none !important; animation: none !important; scroll-behavior: auto !important; } }
       /* ---- Barre du haut : pleine largeur, au-dessus du plateau ---- */
       .topbar { position: fixed; left: 0; right: 0; top: max(env(safe-area-inset-top, 0px), var(--safe-area-inset-top, 0px)); height: 64px; box-sizing: border-box; z-index: 5;
         display: flex; align-items: center; gap: 6px; padding: 0 max(env(safe-area-inset-right, 0px), var(--safe-area-inset-right, 0px), 8px) 0 max(env(safe-area-inset-left, 0px), var(--safe-area-inset-left, 0px), 8px);

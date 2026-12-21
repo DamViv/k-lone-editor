@@ -6,7 +6,7 @@
 // forcée, est refusée par le chargeur ; la combinaison permise est acceptée.
 
 import { px } from "../../core/constants.js";
-import { DEFAULT_START_ON, padRests } from "../../core/loader.js";
+import { DEFAULT_START_ON, padRests, stationsCanStart } from "../../core/loader.js";
 import { OPTIONS, TOOLS, optionOf } from "./options.js";
 
 const hasStations = (d) => d.stations !== undefined;
@@ -15,6 +15,19 @@ const has = (d, k) => d[k] !== undefined;
 const list = (d, k) => (Array.isArray(d[k]) ? d[k] : []);
 const portals = (d) => list(d, "traps").some((t) => t && t.type === "PORTAL");
 const POWERABLE = Object.keys(DEFAULT_START_ON);
+/** FIL PAR STATION : la station a-t-elle un fil (le sien, sinon celui du niveau) ? Comme le chargeur. */
+const stationRoped = (d, s) => (s.tether !== undefined ? s.tether !== null : has(d, "tether"));
+/** Au moins une station à fil (les refus du fil valent alors pour tout le niveau). */
+const roped = (d) => list(d, "stations").some((s) => stationRoped(d, s));
+/** GRAVITÉ PAR STATION (21/12/2026) : des stations au sol et au plafond dans le même niveau ? (comme le chargeur) */
+const sense = (g) => (g === -1 ? -1 : 1);
+const mixedStations = (d) => new Set(list(d, "stations").map((s) => sense(s.gravity))).size > 1;
+/** INVERSEUR LOCAL : au moins un inverseur LOCAL dans le niveau. */
+const localInverter = (d) => list(d, "traps").some((t) => t && t.type === "INVERTER" && t.params && t.params.scope === "LOCAL");
+/** Les deux cas refusés avec le fil et les boucles (sens par corps : balancement et rejeu pas encore faits). */
+const perBodySense = (d) => mixedStations(d) || localInverter(d);
+/** DÉMARRAGE SANS ROBOT : le niveau pourrait-il encore commencer si la station `id` (ou la réserve) changeait ainsi ? (chargeur) */
+const startsAfter = (d, id, patch, budget = d.budget) => stationsCanStart(list(d, "stations").map((s) => (s.id === id ? { ...s, ...patch } : s)), budget);
 
 /** Gravité de chaque imprimante : stations, sinon départ + points de contrôle (1 si absente), comme le chargeur. */
 function printers(d) {
@@ -65,10 +78,14 @@ export const RULES = Object.freeze([
     (d, v, c) => v !== null && !(c.station && Array.isArray(c.station.bodies) && c.station.bodies.includes(v))),
   rule("station-pre-locked", "value", "Une station verrouillée par un point de contrôle ne peut pas avoir de robot pré-imprimé.",
     (d, v, c) => v !== null && c.station && c.station.unlock !== undefined),
-  rule("station-last-pre", "value", "Au moins une station doit garder un robot pré-imprimé (le premier robot du niveau).",
-    (d, v, c) => v === null && c.station && !list(d, "stations").some((s) => s.id !== c.station.id && s.pre !== undefined)),
+  rule("station-start", "value", "Sans robot pré-imprimé, une impression doit être possible au départ (réserve > 0, une station non verrouillée avec un corps en stock).",
+    (d, v, c) => v === null && c.station && !startsAfter(d, c.station.id, { pre: undefined })),
   rule("station-unlock", "value", "Verrou : il faut un point de contrôle existant, et une station sans robot pré-imprimé.",
     (d, v, c) => v !== null && (!list(d, "checkpoints").some((k) => k.id === v) || (c.station && c.station.pre !== undefined))),
+  rule("station-unlock-start", "value", "Sans robot pré-imprimé, au moins une station doit rester ouverte au départ.",
+    (d, v, c) => v !== null && c.station && !startsAfter(d, c.station.id, { unlock: v })),
+  rule("budget-start", "value", "Sans robot pré-imprimé, la réserve doit permettre au moins une impression au départ.",
+    (d, v) => hasStations(d) && Number.isInteger(v) && !startsAfter(d, null, {}, { ...(d.budget || {}), total: v })),
   rule("budget-needs-stations", "tool", "La réserve d'impressions n'existe qu'avec des stations.", (d) => !hasStations(d)),
   rule("budget-per-printed", "value", "Plafond par corps : seulement pour un corps qu'une station imprime.",
     (d, v) => !list(d, "stations").some((s) => Array.isArray(s.bodies) && s.bodies.includes(v))),
@@ -80,20 +97,38 @@ export const RULES = Object.freeze([
   // §3.4 Vue
   rule("view-bounds", "value", "Vue fixe : au moins 160 × 90, dans la largeur du monde, et son bas sur le bas du monde (720).",
     (d, v) => !v || typeof v !== "object" || !(v.w >= 160 && v.h >= 90 && v.x >= 0 && v.x + v.w <= d.width && v.y + v.h === 720)),
-  // §3.5 Plusieurs robots : un seul sens de gravité
-  rule("gravity-same", "value", "Plusieurs robots : toutes les imprimantes ont la même gravité (un seul sens par niveau).",
-    (d, v, c) => multiRobots(d) && printers(d).some((p) => !(c.printer && p.kind === c.printer.kind && p.id === c.printer.id) && p.gravity !== v)),
+  // §3.5 Robots en veille : un seul sens de gravité (un niveau à STATIONS peut mêler sol et plafond depuis le 21/12/2026)
+  rule("gravity-same", "value", "Robots en veille : toutes les imprimantes ont la même gravité (un seul sens par niveau).",
+    (d, v, c) => has(d, "squad") && !hasStations(d) && printers(d).some((p) => !(c.printer && p.kind === c.printer.kind && p.id === c.printer.id) && p.gravity !== v)),
+  rule("station-gravity-mixed", "value", "Stations au sol et au plafond : pas encore avec le fil ni avec les boucles.",
+    (d, v, c) => (roped(d) || has(d, "loops")) && list(d, "stations").some((s) => !(c.station && s.id === c.station.id) && sense(s.gravity) !== sense(v))),
+  rule("tether-mixed", "tool", "Fil : pas encore avec des stations au sol et au plafond, ni avec un inverseur local.", (d) => perBodySense(d)),
+  rule("loops-mixed", "tool", "Boucles : pas encore avec des stations au sol et au plafond, ni avec un inverseur local.", (d) => perBodySense(d)),
+  rule("station-tether-mixed", "value", "Fil d'une station : pas encore avec des stations au sol et au plafond, ni avec un inverseur local.", (d, v) => v !== null && perBodySense(d)),
+  // INVERSEUR LOCAL (21/12/2026) : seuls le robot qui le traverse et ce qu'il porte se retournent
+  rule("inverter-local-robots", "value", "Inverseur local : il faut plusieurs robots (stations ou robots en veille) ; avec un seul robot, inverseur total.",
+    (d, v) => v === "LOCAL" && !multiRobots(d)),
+  rule("inverter-local-tether", "value", "Inverseur local : pas encore avec le fil.", (d, v) => v === "LOCAL" && roped(d)),
+  rule("inverter-local-loops", "value", "Inverseur local : pas encore avec les boucles.", (d, v) => v === "LOCAL" && has(d, "loops")),
   // §3.6-3.7 Boucles et fil
   rule("loops-needs-robots", "tool", "Boucles : il faut plusieurs robots (stations ou robots en veille).", (d) => !multiRobots(d)),
   rule("loops-portals", "tool", "Boucles : impossibles avec des portails (un robot rejoué ne les traverse pas).", (d) => portals(d)),
-  rule("loops-tether", "tool", "Boucles : impossibles avec le fil.", (d) => has(d, "tether")),
+  rule("loops-tether", "tool", "Boucles : impossibles avec le fil (au moins une station a un fil).", (d) => roped(d)),
   rule("portal-loops", "tool", "Portail : impossible avec les boucles.", (d) => has(d, "loops")),
-  rule("portal-tether", "tool", "Portail : impossible avec le fil (il le couperait).", (d) => has(d, "tether")),
+  rule("portal-tether", "tool", "Portail : impossible avec le fil (il le couperait ; au moins une station a un fil).", (d) => roped(d)),
   rule("tether-needs-stations", "tool", "Fil : il faut des stations (le fil part de la station du robot).", (d) => !hasStations(d)),
   rule("tether-loops", "tool", "Fil : impossible avec les boucles.", (d) => has(d, "loops")),
   rule("tether-portals", "tool", "Fil : impossible avec des portails.", (d) => portals(d)),
   rule("tether-gravityEvents", "tool", "Fil : impossible avec une gravité programmée.", (d) => list(d, "gravityEvents").length > 0),
-  rule("gravityEvents-tether", "tool", "Gravité programmée : impossible avec le fil.", (d) => has(d, "tether")),
+  rule("gravityEvents-tether", "tool", "Gravité programmée : impossible avec le fil.", (d) => roped(d)),
+  rule("tether-all-free", "tool", "Fil du niveau : toutes les stations sont sans fil (null) ; donnez d'abord un fil à une station.",
+    (d) => hasStations(d) && list(d, "stations").every((s) => s.tether === null)),
+  // FIL PAR STATION (21/12/2026) : longueur propre (40 à 2000 px) ou null (pas de fil)
+  rule("station-tether-loops", "value", "Fil d'une station : impossible avec les boucles.", (d, v) => v !== null && has(d, "loops")),
+  rule("station-tether-portals", "value", "Fil d'une station : impossible avec des portails.", (d, v) => v !== null && portals(d)),
+  rule("station-tether-gravityEvents", "value", "Fil d'une station : impossible avec une gravité programmée.", (d, v) => v !== null && list(d, "gravityEvents").length > 0),
+  rule("station-tether-last", "value", "Le fil du niveau exige au moins une station à fil : retirez d'abord le fil du niveau.",
+    (d, v, c) => v === null && has(d, "tether") && c.station && !list(d, "stations").some((s) => s.id !== c.station.id && stationRoped(d, s))),
   // §3.8 Pièges
   rule("door-closeFrom-trapdoor", "value", "Une trappe se règle avec le côté de son caisson, pas « du plafond / du sol ».",
     (d, v, c) => v !== null && !!c.trap && isTrapdoor(c.trap)),

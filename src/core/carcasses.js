@@ -12,6 +12,7 @@
 //  - Une carcasse posée sur une autre carcasse qu'on pousse n'est PAS emportée : elle tombe
 //    quand son support glisse (effet "Jenga", lisible et déterministe).
 
+import { dirOf } from "./sense.js";
 import { LAYER } from "./layers.js";
 import { collectSolids, sweepX, moveY, isGrounded } from "./physics.js";
 import { GRAVITY_FALL, MAX_FALL_SPEED, PUSH_CHAIN_MAX, GAME_RULES, FALL_MARGIN, LOGICAL_H, SUB } from "./constants.js";
@@ -84,16 +85,17 @@ export function pushMoveX(state, level, mover, layer, dx, depth, maxChain = PUSH
 export function stepCarcasses(state, level, events = []) {
   // GRAVITÉ (19/12/2026) : avec plusieurs robots (squad ou stations), les carcasses suivent la gravité du niveau ;
   // niveaux à un seul robot : inchangés (elles tombent toujours vers le bas, docs/ETUDE-GRAVITE-PORTAILS.md §9).
-  const dir = GAME_RULES.carcassFollowsPlayerGravity || state.others ? state.gravityDir : 1;
+  // SENS PAR CORPS (21/12/2026) : chaque carcasse tombe dans SON sens (celui du robot mort, champ inv).
+  const dirC = (c) => (GAME_RULES.carcassFollowsPlayerGravity || state.others ? dirOf(state, c) : 1);
   const order = state.carcasses.slice().sort((a, b) => {
-    const ea = dir > 0 ? a.y + a.h : -a.y;
-    const eb = dir > 0 ? b.y + b.h : -b.y;
+    const ea = dirC(a) > 0 ? a.y + a.h : -a.y;
+    const eb = dirC(b) > 0 ? b.y + b.h : -b.y;
     return eb - ea || a.id - b.id;
   });
   for (const c of order) {
     if (state.transit && frozenInTransit(state, c)) continue;         // portée par le robot dans un portail : figée (G4)
     if (c.tie !== undefined && (c.hung || c.swing)) { if (c.swing) stepSwing(state, level, c, CARCASS_SWING, events, true); continue; }
-    c.vy = (c.vy || 0) + GRAVITY_FALL * dir;   // une carcasse ne fait que tomber : gravité de descente, comme le robot
+    c.vy = (c.vy || 0) + GRAVITY_FALL * dirC(c);   // une carcasse ne fait que tomber : gravité de descente, comme le robot
     if (c.vy > MAX_FALL_SPEED) c.vy = MAX_FALL_SPEED;
     if (c.vy < -MAX_FALL_SPEED) c.vy = -MAX_FALL_SPEED;
     const solids = collectSolids(level, state, LAYER.CARCASS, c);

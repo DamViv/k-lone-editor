@@ -52,7 +52,11 @@ test("chargeur : erreurs claires (nombre, corps, pré-imprimé, budget, débloca
   bad({ stations: [{ id: "A", x: 40, y: 600, bodies: ["RUNNER", "TANK"], pre: "RUNNER" }] }, /châssis inconnu "TANK"/);
   bad({ stations: [{ id: "A", x: 40, y: 600, bodies: ["RUNNER", "RUNNER"], pre: "RUNNER" }] }, /en double/);
   bad({ stations: [{ id: "A", x: 40, y: 600, bodies: ["RUNNER"], pre: "SHIELD" }] }, /pas dans bodies/);
-  bad({ stations: [{ id: "A", x: 40, y: 600, bodies: ["RUNNER"] }] }, /au moins une station doit avoir un robot pré-imprimé/);
+  // démarrage sans robot (21/12/2026) : permis s'il reste une impression possible au départ, refusé sinon
+  assert.ok(buildLevel(stationJson({ stations: [{ id: "A", x: 40, y: 600, bodies: ["RUNNER"] }] })));
+  bad({ stations: [{ id: "A", x: 40, y: 600, bodies: ["RUNNER"] }], budget: { total: 0 } }, /aucune impression possible au départ/);
+  bad({ stations: [{ id: "A", x: 40, y: 600, bodies: ["RUNNER"] }], budget: { total: 2, per: { RUNNER: 0 } } }, /aucune impression possible au départ/);
+  bad({ stations: [{ id: "A", x: 40, y: 600, bodies: ["RUNNER"], unlock: "c1" }], checkpoints: [{ id: "c1", rect: { x: 600, y: 560, w: 40, h: 80 }, spawn: { x: 608, y: 600 } }] }, /aucune impression possible au départ/);
   bad({ stations: [{ id: "A", x: 40, y: 600, bodies: ["RUNNER"], pre: "RUNNER" }, { id: "A", x: 90, y: 600, bodies: ["RUNNER"] }] }, /en double/);
   bad({ stations: [{ id: "A", x: 1270, y: 600, bodies: ["RUNNER"], pre: "RUNNER" }] }, /hors du monde/);
   bad({ budget: undefined }, /budget \{ total, per\? \} obligatoire/);

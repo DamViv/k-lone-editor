@@ -1,239 +1,553 @@
-// SESSION D'ÉDITION : tout ce qui relie l'éditeur de niveaux à l'application (document en cours, panneaux, fichiers, rendu).
-// L'application l'active (open) et lui confie les gestes ; la logique d'édition elle-même est dans src/editor/ (pure, testée).
-//
-// Le niveau est dessiné par le VRAI moteur de rendu du jeu (donc exactement comme il sera joué) ; l'éditeur ne fait que
-// poser par-dessus sa grille, sa sélection et ses barres (voir src/editor/draw.js).
+// ÉDITEUR DU TÉLÉPHONE (refonte du 21/12/2026, remplace l'interface du chantier C) : une couche DOM plein écran au-dessus du jeu.
+//  - barre du haut : Menu (Nouveau, Ouvrir, Enregistrer, Renommer, Copier, Coller, Supprimer, Grille, Quitter), Annuler,
+//    Rétablir, l'outil actif, ▶ Tester, ⚙ Niveau (réglages du niveau) ;
+//  - colonne de gauche : les catégories d'outils (familles du cœur commun) ; une fenêtre propose leurs outils en toutes
+//    lettres, grisés avec leur raison ; l'outil choisi reste actif pour poser plusieurs objets ;
+//  - zone de dessin : le MÊME dessin que l'éditeur PC (src/editor/view.js) et la même conversion écran ↔ monde
+//    (src/render/coords.js) ; toucher un objet le sélectionne et montre au-dessus de lui Propriétés / Copier / Suppr. ;
+//  - panneau de droite : le MÊME panneau de propriétés que le PC (src/editor/props.js) ; il se ferme d'un glissé vers la droite.
+// Toutes les modifications passent par le cœur commun (src/editor/core/) : mêmes règles, même format, mêmes clés de stockage.
+// La mise en page (tailles, positions) est calculée par src/editor/phoneLayout.js (pure, testée).
 
-import { createGame } from "../core/game.js";
-import { createEditorModel, validateDoc, newLevelDoc } from "../editor/model.js";
-import { createEditorController } from "../editor/controller.js";
-import { createEditorPainter } from "../editor/draw.js";
-import { createEditorPointer } from "../editor/pointer.js";
-import { editorLayout, bodyName } from "../editor/ui.js";
+import { createView } from "../editor/view.js";
+import { createProps } from "../editor/props.js";
+import {
+  createHistory, elementsOf, hitTest, rectOf, isEditable, isResizable, removeRef, duplicateRef, snapTo, resizeTo,
+  dragHandle, isDrag, toggleLink, toggleTriggerLink, linkBadges, sameRef, setName, setSolution, EditError, FREE_STEP,
+} from "../editor/core/edit.js";
+import { TOOLS } from "../editor/core/options.js";
+import { toolState } from "../editor/core/rules.js";
+import { switchStartMode } from "../editor/core/robots.js";
+import { displayStatus, gameplayKey } from "../editor/core/status.js";
+import { TOOL_HINTS, DRAW_TOOLS, CLICK_TOOLS, FIELD_TOOLS, ACTIONS, applyFieldTool, applyClickTool, applyDrawTool, moveSnapped, surfaceReach } from "../editor/core/tools.js";
+import {
+  phoneLayout, categoryPopup, menuPopup, popupLayout, panelRect, visibleStage, actionBar, CATEGORIES, MENU_ITEMS, ACTION_ITEMS,
+  GRID_CHOICES, gridLabel, HANDLE_TOUCH_HALF, HIT_TOL, TOUCH,
+} from "../editor/phoneLayout.js";
+import { validateDoc, newLevelDoc } from "../editor/model.js";
 import { exportLevelText, parseLevelText, newCustomId, isValidated } from "./custom.js";
 import { copyToClipboard } from "./textModal.js";
 
+// Icônes DESSINÉES (SVG) à côté des mots : certaines polices Android n'ont pas ☰ ▶ ⚙.
+const SVG = {
+  menu: '<svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path d="M3 6h18M3 12h18M3 18h18" stroke="currentColor" stroke-width="2.6" stroke-linecap="round"/></svg>',
+  test: '<svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path d="M6 4l14 8-14 8z" fill="currentColor"/></svg>',
+  level: '<svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><circle cx="12" cy="12" r="3.5" fill="none" stroke="currentColor" stroke-width="2.4"/><path d="M12 2v4M12 18v4M2 12h4M18 12h4M4.9 4.9l2.8 2.8M16.3 16.3l2.8 2.8M4.9 19.1l2.8-2.8M16.3 7.7l2.8-2.8" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"/></svg>',
+};
+const TOP_LABELS = { menu: "Menu", undo: "Annuler", redo: "Rétablir", test: "Tester", level: "Niveau" };
+
 /**
  * @param {{
- *   renderer:Object, canvas:any, win:any, toScreen:(cx:number,cy:number)=>{x:number,y:number},
+ *   win:any, viewport?:()=>{w:number, h?:number, insets:{top:number,left:number,right:number,bottom?:number}},
  *   custom:Object, modal:Object, existingIds:()=>string[],
  *   onTest:(doc:Object, level:Object)=>void, onSaved:(doc:Object)=>void, onDeleted:(id:string)=>void, onExit:()=>void
  * }} d
  */
 export function createEditorSession(d) {
-  const painter = createEditorPainter();
-  let model = null, ctl = null;
-  let open = false, panel = null;
-  let editLevel = null, editState = null, lastVersion = -1, savedVersion = 0;
-  let errors = [], warnings = [], validated = false;
-  let lastNow = 0;
+  const win = d.win, doc0 = win.document;
+  const viewport = () => { const v = d.viewport ? d.viewport() : { w: win.innerWidth, insets: {} }; return { w: v.w, h: v.h || win.innerHeight, insets: v.insets || {} }; };
+  const reducedMotion = () => !!(win.matchMedia && win.matchMedia("(prefers-reduced-motion: reduce)").matches);
 
-  const toast = (m, s) => painter.toast(m, s);
-  const dirty = () => !!model && model.version !== savedVersion;
-  const validatedNow = () => validated;
+  // ---------------------------------------------------------------- état
+  let open = false, history = null, savedDoc = null, selection = null, tool = "select", linkFrom = null;
+  let grid = 16;                                   // réglage de la grille (GRID_CHOICES) ; en mémoire seulement (aucune clé de stockage nouvelle)
+  let popup = null;                                // null | { kind: "cat", i } | { kind: "menu" } | { kind: "open" }
+  let panel = null;                                // null | "props" | "level"
+  let drag = null, preview = null, message = "", messageT = 0, lastNow = 0;
+  let statusCache = { doc: null, status: null, validated: false };
+  let lay = null, uiKey = "", drawDirty = true, propsKey = null;
 
-  function layoutState() {
-    const sel = ctl.selection;
-    return {
-      panel, canUndo: model.canUndo(), canRedo: model.canRedo(), hasSelection: !!sel, canDelete: !!sel && sel.kind !== "entry" && sel.kind !== "exit",
-      tool: ctl.tool, props: sel ? model.propertyButtons(sel) : [], validated: validatedNow(), doc: model.doc, info: infoLines(), linking: ctl.linking, requiring: ctl.requiring,
-    };
+  // ---------------------------------------------------------------- DOM
+  const el = (tag, cls, text) => { const e = doc0.createElement(tag); if (cls) e.className = cls; if (text !== undefined) e.textContent = text; return e; };
+  const root = el("div", "ped hidden");
+  const canvas = el("canvas", "ped-canvas");
+  canvas.setAttribute("aria-label", "Zone de dessin du niveau");
+  const ui = el("div", "ped-ui");                                 // boutons, fenêtres, barre d'actions (reconstruits quand ils changent)
+  const panelEl = el("div", "ped-panel hidden"), panelHead = el("div", "ped-panel-head"), panelBody = el("div", "ped-panel-body props");
+  const live = el("div", "ped-live"); live.setAttribute("role", "status"); live.setAttribute("aria-live", "polite");
+  panelEl.appendChild(panelHead); panelEl.appendChild(panelBody);
+  root.appendChild(canvas); root.appendChild(ui); root.appendChild(panelEl); root.appendChild(live);
+  if (doc0.body) doc0.body.appendChild(root);
+  const byId = new Map();
+  const view = createView(canvas, { dpr: () => win.devicePixelRatio || 1, box: () => (lay ? { left: lay.stage.x, top: lay.stage.y, width: lay.stage.w, height: lay.stage.h } : { left: 0, top: 0, width: 1, height: 1 }) });
+  const props = createProps(panelBody, { act });
+
+  const say = (m, secs = 2.6) => { message = m; messageT = secs; live.textContent = m; uiKey = ""; };
+  const step = () => (grid === null ? FREE_STEP : grid);
+  const docNow = () => (preview || history.doc);
+  const dirty = () => !!history && history.doc !== savedDoc;
+
+  /** Statut (valide, validé) : recalculé quand le niveau change (le rejeu de la solution coûte). */
+  function status() {
+    const doc = history.doc;
+    if (statusCache.doc !== doc) {
+      const validated = isValidated(doc);
+      statusCache = { doc, validated, status: displayStatus(doc, validated ? gameplayKey(doc) : null) };
+    }
+    return statusCache;
   }
-  function infoLines() {
-    const out = [];
-    for (const e of errors) out.push("ERREUR : " + e);
-    for (const w of warnings) out.push("Attention : " + w);
-    if (!errors.length && !warnings.length) out.push("Aucun problème détecté.");
-    out.push(validatedNow() ? "Le niveau a été fini : sa solution est enregistrée." : "Pour le valider : touchez TESTER, puis finissez le niveau.");
+
+  // ---------------------------------------------------------------- modifications (toutes par le cœur commun)
+  function commit(next, sel) {
+    if (sel !== undefined) selection = sel;
+    if (history.apply(next)) { drawDirty = true; uiKey = ""; }
+    if (selection && !rectOf(history.doc, selection)) selection = null;
+  }
+  /** Lance une opération du cœur ; un refus est dit en mots (jamais une exception non rattrapée). */
+  function run(fn) {
+    try {
+      const r = fn();
+      if (r && r.doc) commit(r.doc, r.ref !== undefined ? r.ref : selection);
+      else if (r) commit(r);
+      return r;
+    } catch (e) {
+      if (e instanceof EditError) { say(e.message, 4); return null; }
+      throw e;
+    }
+  }
+  /** Actions du panneau des propriétés (les mêmes que l'éditeur PC). */
+  function act(op, ...a) {
+    const doc = history.doc;
+    if (ACTIONS[op]) { run(() => ACTIONS[op](doc, ...a)); refreshPanel(); return; }
+    if (op === "duplicate") duplicateSel();
+    else if (op === "delete") deleteSel();
+    else if (op === "startMode") startModeAsk(a[0]);
+    else if (op === "test") startTest();
+    else if (op === "replay") say("« Rejouer la solution » : sur l'éditeur PC. Ici : Tester, puis finir le niveau.", 4);
+    else if (op === "density") say("Contrôles de design : sur l'éditeur PC.");
+    refreshPanel();
+  }
+  async function startModeAsk(mode) {
+    const r = switchStartMode(history.doc, mode);
+    if (r.doc === history.doc) return;
+    const what = mode === "STATIONS" ? "Passer aux STATIONS" : "Passer au DÉPART UNIQUE";
+    if ((await d.modal.ask({ title: what + " ?", message: "Cela retire : " + r.removed.join(", ") + ".", okLabel: "Continuer", cancelLabel: "Annuler" })) === null) return;
+    selection = null; commit(r.doc); refreshPanel(); say("Mode de départ changé.");
+  }
+  function duplicateSel() {
+    if (!selection) return;
+    const s = Math.max(step(), 8);
+    run(() => duplicateRef(history.doc, selection, s, s));
+  }
+  function deleteSel() {
+    if (!selection) return;
+    if (!isEditable(history.doc, selection)) { say("Élément non modifiable sur le téléphone (ni sur le PC pour l'instant) : conservé tel quel."); return; }
+    if (run(() => removeRef(history.doc, selection))) { selection = null; if (panel === "props") panel = null; say("Supprimé (Annuler pour revenir)."); }
+  }
+  function linkClick(hit) {
+    const doc = history.doc;
+    const ok = (r) => r && (r.kind === "plate" || r.kind === "trap" || r.kind === "trigger");
+    if (!ok(hit)) { linkFrom = null; say("Touchez un bouton ou un déclencheur, puis un piège (ou l'inverse)."); return; }
+    if (!linkFrom || sameRef(linkFrom, hit)) { linkFrom = sameRef(linkFrom, hit) ? null : hit; selection = hit; say(linkFrom ? "Maintenant, touchez l'autre élément du lien." : TOOL_HINTS.link); return; }
+    const plate = [linkFrom, hit].find((r) => r.kind === "plate" || r.kind === "trigger") || null;
+    const trap = [linkFrom, hit].find((r) => r.kind === "trap") || null;
+    linkFrom = null;
+    if (!plate || !trap) { say("Un lien relie un bouton ou un déclencheur à un piège (porte, pointes…)."); return; }
+    const r = run(() => (plate.kind === "trigger" ? toggleTriggerLink(doc, plate.id, trap.id) : toggleLink(doc, plate.id, trap.id)));
+    if (r) say(r.linked ? `Lien ajouté : badge ${linkBadges(history.doc).traps[trap.id]} sur le bouton et le piège.` : "Lien retiré.", 3.5);
+  }
+  function setTool(id) {
+    popup = null; linkFrom = null;
+    if (FIELD_TOOLS.has(id)) { tool = "select"; if (run(() => applyFieldTool(history.doc, id))) say(TOOL_HINTS[id], 4); refreshPanel(); return; }
+    tool = id; if (id !== "select") selection = null;
+    say(TOOL_HINTS[id] ? TOOL_HINTS[id].replace(/Cliquez/g, "Touchez").replace(/cliquez/g, "touchez").replace(/clic seul/g, "toucher seul") : "", 4);
+  }
+
+  // ---------------------------------------------------------------- interface (DOM)
+  /** Outils d'une catégorie : ceux du cœur commun, grisés avec leur raison (mêmes règles que le PC). */
+  function toolsOf(family) {
+    return TOOLS.filter((t) => t.family === family).map((t) => {
+      const st = toolState(history.doc, t.id);
+      return { id: "tool:" + t.id, label: t.label, disabled: !st.ok, reasons: st.reasons, active: tool === t.id };
+    });
+  }
+  /** Description de tout ce qui est affiché (boutons et positions) : pure, comparée pour ne reconstruire que si elle change. */
+  function describe() {
+    const st = status(), out = { top: [], column: [], popup: null, actions: null, panel: null };
+    const t = lay.top, curTool = TOOLS.find((x) => x.id === tool);
+    out.top.push({ id: "menu", label: TOP_LABELS.menu, icon: "menu", rect: t.menu, active: popup && popup.kind === "menu" });
+    out.top.push({ id: "undo", label: TOP_LABELS.undo, rect: t.undo, disabled: !history.canUndo() });
+    out.top.push({ id: "redo", label: TOP_LABELS.redo, rect: t.redo, disabled: !history.canRedo() });
+    // bouton permanent « Sélectionner / Déplacer » (comme l'outil Sélection du PC) : actif en mode sélection ; sinon il nomme l'outil de pose en cours et y met fin
+    out.top.push({ id: "tool", label: "Sélectionner / Déplacer", sub: tool === "select" ? "touchez un objet" : `Outil : ${curTool ? curTool.label : tool} — touchez ici pour sélectionner`, rect: t.tool, active: tool === "select", wide: true });
+    out.top.push({ id: "test", label: TOP_LABELS.test, sub: st.validated ? "validé" : "à valider", icon: "test", rect: t.test, accent: true });
+    out.top.push({ id: "level", label: TOP_LABELS.level, icon: "level", rect: t.level, active: panel === "level" });
+    CATEGORIES.forEach((c, i) => out.column.push({ id: "cat:" + c.id, label: c.label, lines: c.lines, rect: lay.column[i], active: !!(popup && popup.kind === "cat" && popup.i === i) || (curTool && curTool.family === c.id) }));
+    if (popup && popup.kind === "cat") {
+      const items = toolsOf(CATEGORIES[popup.i].id), p = categoryPopup(lay, popup.i, items.length);
+      out.popup = { title: CATEGORIES[popup.i].label, rect: p.rect, items: items.map((it, k) => ({ ...it, rect: p.items[k] })) };
+    } else if (popup && popup.kind === "menu") {
+      const p = menuPopup(lay);
+      out.popup = { title: "Menu", rect: p.rect, items: MENU_ITEMS.map(([id, label], k) => ({ id, label: id === "grid" ? gridLabel(grid) : label, rect: p.items[k] })) };
+    } else if (popup && popup.kind === "open") {
+      const list = d.custom.list(), p = popupLayout(lay, lay.stage.x, lay.stage.y, lay.stage.y, Math.max(1, list.length) + 1, 260);
+      const items = list.map((lv, k) => ({ id: "open:" + lv.id, label: lv.name || lv.id, rect: p.items[k] }));
+      if (!list.length) items.push({ id: "none", label: "Aucun niveau enregistré", disabled: true, reasons: ["Enregistrez d'abord un niveau."], rect: p.items[0] });
+      items.push({ id: "popup:close", label: "Fermer", rect: p.items[items.length] });
+      out.popup = { title: "Ouvrir", rect: p.rect, items };
+    }
+    const area = visibleStage(lay, !!panel);
+    if (selection && tool === "select" && !drag && !popup) {
+      const r = rectOf(docNow(), selection);
+      if (r) {
+        const a = view.toScreen(r.x, r.y), b = view.toScreen(r.x + r.w, r.y + r.h);
+        const obj = { x: lay.stage.x + a.x, y: lay.stage.y + a.y, w: b.x - a.x, h: b.y - a.y };
+        const bar = actionBar(area, obj, lay.font);
+        out.actions = { rect: bar.rect, items: ACTION_ITEMS.map(([id, label], k) => ({ id, label, rect: bar.items[k], font: bar.font, disabled: id !== "act:props" && !isEditable(history.doc, selection), reasons: ["Élément non modifiable : conservé tel quel."] })) };
+      }
+    }
+    if (panel) out.panel = { kind: panel, rect: panelRect(lay) };
+    out.message = messageT > 0 ? message : "";
     return out;
   }
-
-  /** Reconstruit ce que le rendu affiche quand le document a changé (le niveau est rechargé comme le jeu le ferait). */
-  function rebuild() {
-    const v = validateDoc(model.doc);
-    errors = v.errors; warnings = v.warnings;
-    if (v.level) {
-      editLevel = v.level;
-      editState = createGame(editLevel, []);
-      for (const c of editState.checkpoints) c.reached = true;           // toutes les imprimantes s'affichent "prêtes" (pas verrouillées)
+  function button(item, cls) {
+    const b = el("button", "ped-btn " + cls + (item.active ? " on" : "") + (item.disabled ? " off" : "") + (item.accent ? " accent" : ""));
+    b.type = "button"; b.dataset.id = item.id;
+    b.setAttribute("aria-label", item.label + (item.sub ? " : " + item.sub : "") + (item.disabled ? " (indisponible : " + (item.reasons || []).join(" ") + ")" : ""));
+    if (item.active) b.setAttribute("aria-pressed", "true");
+    if (item.disabled) b.setAttribute("aria-disabled", "true");
+    const r = item.rect;
+    if (r) Object.assign(b.style, { left: r.x + "px", top: r.y + "px", width: r.w + "px", height: r.h + "px", minWidth: TOUCH + "px", minHeight: TOUCH + "px" });
+    if (item.font) b.style.fontSize = item.font + "px";                // police de la mise en page (les largeurs y sont calculées)
+    if (item.icon) { const i = el("span", "ped-ico"); i.innerHTML = SVG[item.icon]; b.appendChild(i); }
+    const lab = el("span", "ped-label");
+    if (item.lines) item.lines.forEach((l) => lab.appendChild(el("span", "ped-line", l))); else lab.textContent = item.label;
+    b.appendChild(lab);
+    if (item.sub) b.appendChild(el("span", "ped-sub", item.sub));
+    if (item.disabled && item.reasons && item.reasons.length) b.appendChild(el("span", "ped-why", "⊘ " + item.reasons.join(" ")));
+    b.addEventListener("click", (e) => { if (e && e.preventDefault) e.preventDefault(); onUi(item.id, item); });
+    byId.set(item.id, b);
+    return b;
+  }
+  function buildUi(desc) {
+    byId.clear();
+    if (ui.replaceChildren) ui.replaceChildren(); else ui.children.length = 0;
+    const bar = el("div", "ped-bar"); Object.assign(bar.style, { left: "0px", top: lay.bar.y + "px", width: lay.bar.w + "px", height: lay.bar.h + "px" });
+    ui.appendChild(bar);
+    for (const it of desc.top) ui.appendChild(button({ ...it, font: lay.font }, "ped-top" + (it.wide ? " ped-tool" : "")));
+    for (const it of desc.column) ui.appendChild(button(it, "ped-cat"));
+    if (desc.popup) {
+      const p = el("div", "ped-pop"); p.setAttribute("role", "dialog"); p.setAttribute("aria-label", desc.popup.title);
+      Object.assign(p.style, { left: desc.popup.rect.x + "px", top: desc.popup.rect.y + "px", width: desc.popup.rect.w + "px", height: desc.popup.rect.h + "px" });
+      ui.appendChild(p);
+      for (const it of desc.popup.items) ui.appendChild(button(it, "ped-item"));
     }
-    validated = isValidated(model.doc);
+    if (desc.actions) for (const it of desc.actions.items) ui.appendChild(button(it, "ped-act"));
+    if (desc.message && !desc.popup) {                                  // pas sur une fenêtre ouverte (menu, catégorie)
+      const m = el("div", "ped-msg", desc.message), s = visibleStage(lay, !!panel);
+      Object.assign(m.style, { left: s.x + 8 + "px", width: Math.max(TOUCH, s.w - 16) + "px", bottom: viewport().h - (s.y + s.h) + 8 + "px", maxHeight: Math.max(TOUCH, s.h - 16) + "px" });   // ancré en BAS : un message long grandit vers le haut, jamais hors de l'écran
+      ui.appendChild(m);
+    }
   }
+  /** Panneau de droite : propriétés de la sélection, ou réglages du niveau. Rebâti seulement quand le niveau ou la sélection change. */
+  function refreshPanel() {
+    if (!panel) { panelEl.classList.toggle("hidden", true); propsKey = null; return; }
+    const r = panelRect(lay);
+    Object.assign(panelEl.style, { left: r.x + "px", top: r.y + "px", width: r.w + "px", height: r.h + "px" });
+    panelEl.classList.toggle("hidden", false);
+    const key = [history.doc, panel, panel === "props" ? JSON.stringify(selection) : ""];
+    if (propsKey && propsKey[0] === key[0] && propsKey[1] === key[1] && propsKey[2] === key[2]) return;
+    propsKey = key;
+    if (panelHead.replaceChildren) panelHead.replaceChildren(); else panelHead.children.length = 0;
+    panelHead.appendChild(el("span", "ped-panel-title", panel === "level" ? "Niveau" : "Propriétés"));
+    panelClose = button({ id: "panel:close", label: "Fermer ✕" }, "ped-close"); panelHead.appendChild(panelClose);   // hors de byId (vidé à chaque reconstruction de la barre)
+    byId.delete("panel:close");
+    props.render({ doc: history.doc, selection: panel === "props" ? selection : null, status: status().status, hint: "Glissez le panneau vers la droite pour le fermer.", prefs: null });
+  }
+  /** Ouvre le panneau des propriétés ; la vue se décale pour que l'objet reste visible à gauche du panneau. */
+  function openProps() {
+    panel = "props"; popup = null; refreshPanel();
+    const r = selection && rectOf(history.doc, selection);
+    if (!r) return;
+    const area = visibleStage(lay, true), a = view.toScreen(r.x, r.y), b = view.toScreen(r.x + r.w, r.y + r.h);
+    const right = lay.stage.x + b.x, left = lay.stage.x + a.x, limit = area.x + area.w - 12;
+    if (right > limit || left < area.x + 12) { const cx = (left + right) / 2, target = area.x + area.w / 2; view.panBy(target - cx, 0); drawDirty = true; }
+  }
+  function closePanel() { panel = null; refreshPanel(); }
 
-  const pointer = createEditorPointer(d.canvas, {
-    active: () => open && !d.modal.isOpen(),
-    toScreen: d.toScreen,
-    layout: () => editorLayout(layoutState()),
-    view: { toWorld: (x, y) => d.renderer.view.toWorld(x, y), pan: (dx, dy) => d.renderer.view.pan(dx, dy), pinch: (f, x, y) => d.renderer.view.pinch(f, x, y), zoom: () => d.renderer.getCamera().zoom },
-    get ctl() { return ctl; },
-    onUi: (id) => onUi(id),
-  });
-
-  // ------------------------------------------------------------------ OUVERTURE / FERMETURE ------------------------------------------------------------------
-  function openDoc(doc) {
-    model = createEditorModel(doc);
-    ctl = createEditorController(model, { toast });
-    panel = null; open = true; lastVersion = -1; savedVersion = model.version;
-    rebuild(); lastVersion = model.version;
-    attach(true);
-  }
-  /** Accroche l'éditeur au moteur de rendu : interface du jeu masquée, surcouches, caméra libre et verrouillée. */
-  function attach(resetView) {
-    open = true;
-    d.renderer.setHudVisible(false);
-    d.renderer.setShowHidden(true);                                           // l'auteur voit ses éléments cachés (translucides)
-    d.renderer.setOverlays({ world: (ctx, cam) => painter.world(ctx, cam), screen: (ctx) => painter.screen(ctx) });
-    d.renderer.view.lock(true);
-    d.renderer.view.setLimits({ minZoom: 0.6, maxZoom: 4, pad: { l: 80, t: 90, r: 80, b: 110 } });
-    if (resetView) d.renderer.view.reset(1, 0, 0);
-    d.renderer.setMenu(null);
-    pointer.reset();
-  }
-  /** Décroche l'éditeur du moteur de rendu (le jeu reprend la main) sans toucher au document. */
-  function detach() {
-    open = false; panel = null;
-    d.renderer.setOverlays(null);
-    d.renderer.setShowHidden(false);                                          // en jeu (et en test) ils sont VRAIMENT cachés
-    d.renderer.setHudVisible(true);
-    d.renderer.view.lock(false);
-    pointer.reset();
-  }
-  const close = detach;
-
-  // ------------------------------------------------------------------ BOUTONS ------------------------------------------------------------------
-  function onUi(id) {
-    if (id.startsWith("tool:")) { ctl.setTool(id.slice(5)); return; }
-    if (id.startsWith("prop:")) { ctl.pressProperty(id.slice(5)); return; }
-    if (id.startsWith("set:")) { settings(id); return; }
+  // ---------------------------------------------------------------- boutons
+  function onUi(id, item) {
+    if (!open) return;
+    uiKey = "";
+    if (item && item.disabled) { say((item.reasons || []).join(" ") || "Indisponible.", 4.5); return; }
+    if (id.startsWith("cat:")) { const i = CATEGORIES.findIndex((c) => "cat:" + c.id === id); popup = popup && popup.kind === "cat" && popup.i === i ? null : { kind: "cat", i }; return; }
+    if (id.startsWith("tool:")) { setTool(id.slice(5)); return; }
+    if (id.startsWith("open:")) { popup = null; openStored(id.slice(5)); return; }
     switch (id) {
-      case "undo": ctl.undo(); break;
-      case "redo": ctl.redo(); break;
-      case "delete": ctl.deleteSelection(); break;
-      case "file": panel = "file"; break;
-      case "settings": panel = "settings"; break;
-      case "info": panel = "info"; break;
-      case "panel:close": panel = null; break;
-      case "panel:inside": break;
-      case "test": startTest(); break;
-      case "file:save": panel = null; save(); break;
-      case "file:rename": panel = null; rename(); break;
-      case "file:copy": panel = null; copy(); break;
-      case "file:paste": panel = null; paste(); break;
-      case "file:new": panel = null; newLevel(); break;
-      case "file:delete": panel = null; remove(); break;
-      case "file:quit": panel = null; quit(); break;
+      case "menu": popup = popup && popup.kind === "menu" ? null : { kind: "menu" }; break;
+      case "undo": if (history.undo()) { drawDirty = true; if (selection && !rectOf(history.doc, selection)) selection = null; refreshPanel(); } break;
+      case "redo": if (history.redo()) { drawDirty = true; if (selection && !rectOf(history.doc, selection)) selection = null; refreshPanel(); } break;
+      case "tool": setTool("select"); break;
+      case "test": popup = null; startTest(); break;
+      case "level": popup = null; panel = panel === "level" ? null : "level"; refreshPanel(); break;
+      case "panel:close": closePanel(); break;
+      case "popup:close": popup = null; break;
+      case "act:props": openProps(); break;
+      case "act:copy": duplicateSel(); refreshPanel(); break;
+      case "act:delete": deleteSel(); refreshPanel(); break;
+      case "grid": { const i = GRID_CHOICES.indexOf(grid); grid = GRID_CHOICES[(i + 1) % GRID_CHOICES.length]; drawDirty = true; say(gridLabel(grid)); break; }
+      case "file:new": popup = null; newLevel(); break;
+      case "file:open": popup = { kind: "open" }; break;
+      case "file:save": popup = null; save(); break;
+      case "file:rename": popup = null; rename(); break;
+      case "file:copy": popup = null; copy(); break;
+      case "file:paste": popup = null; paste(); break;
+      case "file:delete": popup = null; remove(); break;
+      case "file:quit": popup = null; quit(); break;
       default: break;
     }
   }
-  function settings(id) {
-    const [, what, arg] = id.split(":");
-    if (what === "body") {
-      const cur = model.doc.roster, has = cur.includes(arg);
-      if (has && cur.length === 1) { toast("Il faut au moins un corps."); return; }
-      model.setRoster(has ? cur.filter((k) => k !== arg) : [...cur, arg], model.doc.startChassis);
-    } else if (what === "start") {
-      const r = model.doc.roster; model.setStartChassis(r[(r.indexOf(model.doc.startChassis) + 1) % r.length]);
-    } else if (what === "carc") model.setMaxCarcasses(model.doc.maxCarcasses + (arg === "+1" ? 1 : -1));
-    else if (what === "diff") model.setDifficulty(model.doc.difficulty + (arg === "+1" ? 1 : -1));
-  }
 
-  // ------------------------------------------------------------------ FICHIER ------------------------------------------------------------------
+  // ---------------------------------------------------------------- gestes sur la zone de dessin
+  const pointers = new Map();
+  let pinch = null;
+  let panelClose = null;                           // bouton « Fermer » du panneau
+  /**
+   * Demi-côté de la zone de toucher des poignées (px d’écran) : 24 (48 dp) hors de l’objet ; DANS l’objet, au plus le quart
+   * de sa taille à l’écran, pour qu’un petit objet reste saisissable par son milieu (sinon ses poignées le couvrent entier).
+   */
+  function handleHalf(r, s) {
+    const a = view.toScreen(r.x, r.y), b = view.toScreen(r.x + r.w, r.y + r.h);
+    const inside = s.x > a.x && s.x < b.x && s.y > a.y && s.y < b.y;
+    return inside ? Math.min(HANDLE_TOUCH_HALF, Math.max(4, Math.min(b.x - a.x, b.y - a.y) / 4)) : HANDLE_TOUCH_HALF;
+  }
+  const screenOf = (e) => view.clientToScreen(e.clientX, e.clientY);
+  canvas.addEventListener("pointerdown", (e) => {
+    if (!open || d.modal.isOpen()) return;
+    if (e.preventDefault) e.preventDefault();
+    if (canvas.setPointerCapture) { try { canvas.setPointerCapture(e.pointerId); } catch (_) { /* ignoré */ } }
+    const s = screenOf(e);
+    pointers.set(e.pointerId, { ...s });                              // COPIE : le doigt suivi bouge, le départ du geste (s0) non
+    uiKey = "";
+    if (pointers.size >= 2) {                                         // 2e doigt : on abandonne le geste en cours, on pince / fait défiler
+      drag = null; preview = null; drawDirty = true;
+      const [a, b] = [...pointers.values()];
+      pinch = { d: Math.hypot(a.x - b.x, a.y - b.y) || 1, m: { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 } };
+      return;
+    }
+    if (popup) { popup = null; drag = { type: "none" }; return; }      // toucher le niveau ferme la fenêtre ouverte
+    const doc = history.doc, w = view.toWorld(s.x, s.y), zoom = view.cam.zoom;
+    if (tool === "select" || tool === "link") {
+      if (tool === "select" && selection && isResizable(doc, selection)) {
+        const h = view.handleAt(rectOf(doc, selection), s.x, s.y, handleHalf(rectOf(doc, selection), s));
+        if (h) { drag = { type: "resize", ref: selection, handle: h, orig: rectOf(doc, selection), start: w, s0: s, moved: false }; return; }
+      }
+      const hit = hitTest(doc, w.x, w.y, HIT_TOL / zoom);
+      if (tool === "link") { drag = { type: "tap", hit, s0: s }; return; }
+      if (hit) { drag = { type: "move", ref: hit, start: w, s0: s, moved: false, orig: rectOf(doc, hit), was: selection }; selection = hit; return; }
+      drag = { type: "pan", s0: s, last: s, moved: false };
+      return;
+    }
+    if (DRAW_TOOLS.has(tool)) { const x0 = snapTo(w.x, step()), y0 = snapTo(w.y, step()); drag = { type: "draw", kind: tool, x0, y0, x1: x0, y1: y0, s0: s }; drawDirty = true; return; }
+    drag = { type: "tap", s0: s };                                     // pose par toucher : au relâchement (un 2e doigt l'annule)
+  });
+  canvas.addEventListener("pointermove", (e) => {
+    const p = pointers.get(e.pointerId);
+    if (!p || !open) return;
+    const s = screenOf(e), prev = { ...p };
+    p.x = s.x; p.y = s.y;
+    if (pinch && pointers.size >= 2) {
+      const [a, b] = [...pointers.values()], n = Math.hypot(a.x - b.x, a.y - b.y) || 1, m = { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 };
+      view.zoomAt(n / pinch.d, m.x, m.y); view.panBy(m.x - pinch.m.x, m.y - pinch.m.y);
+      pinch = { d: n, m }; drawDirty = true; uiKey = "";
+      return;
+    }
+    if (!drag) return;
+    const w = view.toWorld(s.x, s.y);
+    if (drag.type === "pan") { if (!drag.moved && !isDrag(drag.s0, s)) return; drag.moved = true; view.panBy(s.x - drag.last.x, s.y - drag.last.y); drag.last = s; drawDirty = true; return; }
+    if ((drag.type === "move" || drag.type === "resize") && !drag.moved && !isDrag(drag.s0, s)) return;
+    const doc = history.doc;
+    if (drag.type === "move") {
+      drag.moved = true;
+      if (!isEditable(doc, drag.ref)) return;
+      // bouton, inverseur, station : collés au sol ou au plafond
+      try { preview = moveSnapped(doc, drag.ref, drag.orig.x + w.x - drag.start.x, drag.orig.y + w.y - drag.start.y, step(), surfaceReach(view.cam.zoom)); } catch (_) { preview = null; }
+    } else if (drag.type === "resize") {
+      drag.moved = true;
+      try { preview = resizeTo(doc, drag.ref, dragHandle(drag.orig, drag.handle, drag.start, w, step(), Math.max(step(), FREE_STEP))); } catch (_) { preview = null; }
+    } else if (drag.type === "draw") { drag.x1 = snapTo(w.x, step()); drag.y1 = snapTo(w.y, step()); }
+    drawDirty = true; uiKey = "";
+    void prev;
+  });
+  const finish = (e, cancelled) => {
+    if (!pointers.has(e.pointerId)) return;
+    const s = screenOf(e);
+    pointers.delete(e.pointerId);
+    if (pinch) { if (pointers.size === 0) pinch = null; return; }      // après un pincement, rien n'est édité
+    const dr = drag; drag = null; uiKey = ""; drawDirty = true;
+    if (!dr || cancelled) { preview = null; return; }
+    const doc = history.doc, w = view.toWorld(s.x, s.y);
+    if (dr.type === "move" || dr.type === "resize") {
+      const next = preview; preview = null;
+      if (next && next !== doc) { commit(next); refreshPanel(); }
+      else if (!dr.moved && dr.type === "move" && !isEditable(doc, dr.ref)) say("Élément non modifiable pour l'instant : conservé tel quel.");
+      refreshPanel();
+    } else if (dr.type === "pan") { if (!dr.moved) { selection = null; if (panel === "props") closePanel(); } }
+    else if (dr.type === "draw") {
+      const r = { x: Math.min(dr.x0, dr.x1), y: Math.min(dr.y0, dr.y1), w: Math.abs(dr.x1 - dr.x0), h: Math.abs(dr.y1 - dr.y0) };
+      run(() => applyDrawTool(doc, dr.kind, r, step(), surfaceReach(view.cam.zoom))); refreshPanel();
+    } else if (dr.type === "tap") {
+      if (isDrag(dr.s0, s)) return;                                    // glissé : ce n'était pas un toucher
+      if (tool === "link") { linkClick(hitTest(doc, w.x, w.y, HIT_TOL / view.cam.zoom)); return; }
+      if (CLICK_TOOLS.has(tool)) { run(() => applyClickTool(doc, tool, w, step(), surfaceReach(view.cam.zoom))); refreshPanel(); }
+    }
+  };
+  canvas.addEventListener("pointerup", (e) => finish(e, false));
+  canvas.addEventListener("pointercancel", (e) => finish(e, true));
+  canvas.addEventListener("wheel", (e) => { if (!open) return; if (e.preventDefault) e.preventDefault(); const s = screenOf(e); view.zoomAt(Math.exp(-e.deltaY * 0.0015), s.x, s.y); drawDirty = true; uiKey = ""; });
+  // panneau : un glissé vers la droite le ferme
+  let swipe = null;
+  panelEl.addEventListener("pointerdown", (e) => { swipe = { x: e.clientX, y: e.clientY }; });
+  panelEl.addEventListener("pointerup", (e) => { if (swipe && e.clientX - swipe.x > 60 && Math.abs(e.clientY - swipe.y) < 50) closePanel(); swipe = null; });
+
+  // ---------------------------------------------------------------- fichiers
   function save() {
-    const v = validateDoc(model.doc);
-    if (!v.level || v.errors.length) { toast("Impossible de sauvegarder : " + (v.errors[0] || "niveau invalide"), 4); panel = "info"; return false; }      // un niveau que le jeu ne sait pas charger serait perdu
-    d.custom.put(model.doc);
-    savedVersion = model.version;
-    d.onSaved(model.doc);
-    toast("Niveau « " + model.doc.name + " » sauvegardé.");
+    const v = validateDoc(history.doc);
+    if (!v.level || v.errors.length) { say("Impossible d'enregistrer : " + (v.errors[0] || "niveau invalide"), 5); panel = "level"; refreshPanel(); return false; }
+    d.custom.put(history.doc);
+    savedDoc = history.doc;
+    d.onSaved(history.doc);
+    say("Niveau « " + history.doc.name + " » enregistré.");
     return true;
   }
   async function rename() {
-    const v = await d.modal.ask({ title: "Nom du niveau", value: model.doc.name, okLabel: "Valider" });
-    if (v !== null && v.trim()) { model.setName(v); toast("Renommé."); }
+    const v = await d.modal.ask({ title: "Nom du niveau (40 caractères au plus)", value: history.doc.name, okLabel: "Valider" });
+    if (v === null) return;
+    if (run(() => setName(history.doc, v))) say("Renommé.");
+    refreshPanel();
   }
   async function copy() {
-    const text = exportLevelText(model.doc);
-    if (await copyToClipboard(d.win, text)) { toast("Niveau copié : collez-le où vous voulez."); return; }
+    const text = exportLevelText(history.doc);
+    if (await copyToClipboard(win, text)) { say("Niveau copié : collez-le où vous voulez."); return; }
     await d.modal.ask({ title: "Copiez ce texte", message: "Sélectionnez tout le texte ci-dessous et copiez-le (appui long → Copier).", value: text, multiline: true, readOnly: true, cancelLabel: null, okLabel: "Fermer" });
   }
   async function confirmLoseChanges(what) {
     if (!dirty()) return true;
-    return (await d.modal.ask({ title: what, message: "Les modifications non sauvegardées seront perdues.", okLabel: "Continuer", cancelLabel: "Rester" })) !== null;
+    return (await d.modal.ask({ title: what, message: "Les modifications non enregistrées seront perdues.", okLabel: "Continuer", cancelLabel: "Rester" })) !== null;
   }
   async function paste() {
-    const text = await d.modal.ask({ title: "Coller un niveau", message: "Collez ici le texte d'un niveau (appui long → Coller).", value: "", multiline: true, okLabel: "Importer" });
+    const text = await d.modal.ask({ title: "Coller un texte", message: "Collez ici le texte d'un niveau (appui long → Coller).", value: "", multiline: true, okLabel: "Importer" });
     if (text === null) return;
     const r = parseLevelText(text, d.existingIds());
-    if (!r.ok) { toast(r.error, 4); panel = null; return; }
+    if (!r.ok) { say(r.error, 5); return; }
     if (!(await confirmLoseChanges("Remplacer le niveau en cours ?"))) return;
     openDoc(r.doc);
-    toast(r.validated ? "Niveau importé (validé)." : "Niveau importé : à tester pour le valider.", 3);
+    say(r.validated ? "Niveau importé (validé)." : "Niveau importé : à tester pour le valider.", 4);
+  }
+  async function openStored(id) {
+    const lv = d.custom.get(id);
+    if (!lv) return;
+    if (!(await confirmLoseChanges("Ouvrir un autre niveau ?"))) return;
+    openDoc(lv); savedDoc = history.doc;
+    say("Niveau « " + lv.name + " » ouvert.");
   }
   async function newLevel() {
     if (!(await confirmLoseChanges("Créer un nouveau niveau ?"))) return;
     openDoc(newLevelDoc(newCustomId(d.existingIds()), "Mon niveau"));
   }
   async function remove() {
-    if (!d.custom.has(model.doc.id)) { toast("Ce niveau n'est pas sauvegardé : rien à supprimer."); return; }
-    const ok = await d.modal.ask({ title: "Supprimer « " + model.doc.name + " » ?", message: "Cette action est définitive.", okLabel: "Supprimer", cancelLabel: "Garder" });
+    if (!d.custom.has(history.doc.id)) { say("Ce niveau n'est pas enregistré : rien à supprimer."); return; }
+    const ok = await d.modal.ask({ title: "Supprimer « " + history.doc.name + " » ?", message: "Cette action est définitive.", okLabel: "Supprimer", cancelLabel: "Garder" });
     if (ok === null) return;
-    const id = model.doc.id;
+    const id = history.doc.id;
     d.custom.remove(id); d.onDeleted(id); close(); d.onExit();
   }
   async function quit() {
     if (dirty()) {
-      const saveFirst = await d.modal.ask({ title: "Sauvegarder avant de quitter ?", message: "Le niveau a été modifié.", okLabel: "Sauvegarder", cancelLabel: "Non" });
-      if (saveFirst !== null) save();
+      const saveFirst = await d.modal.ask({ title: "Enregistrer avant de quitter ?", message: "Le niveau a été modifié.", okLabel: "Enregistrer", cancelLabel: "Non" });
+      if (saveFirst !== null) { if (!save()) return; }
       else if ((await d.modal.ask({ title: "Abandonner les modifications ?", message: "Elles seront perdues.", okLabel: "Abandonner", cancelLabel: "Retour" })) === null) return;
     }
     close(); d.onExit();
   }
-
-  // ------------------------------------------------------------------ TEST EN JOUANT ------------------------------------------------------------------
   function startTest() {
-    const v = validateDoc(model.doc);
-    if (!v.level || v.errors.length) { toast(v.errors[0] || "Ce niveau ne peut pas être joué.", 4); panel = "info"; return; }
-    d.onTest(model.doc, v.level);
+    const v = validateDoc(history.doc);
+    if (!v.level || v.errors.length) { say(v.errors[0] || "Ce niveau ne peut pas être joué.", 5); return; }
+    d.onTest(history.doc, v.level);
   }
 
-  const api = {
-    painter,
+  // ---------------------------------------------------------------- ouverture, rendu
+  function openDoc(docJson) {
+    history = createHistory(JSON.parse(JSON.stringify(docJson)));
+    savedDoc = history.doc; selection = null; tool = "select"; linkFrom = null; popup = null; panel = null; drag = null; preview = null;
+    attach(true);
+  }
+  function attach(fit) {
+    open = true; root.classList.toggle("hidden", false);
+    layoutNow();
+    if (fit) view.fit(history.doc.width || 1280);
+    uiKey = ""; drawDirty = true; refreshPanel();
+  }
+  function close() { open = false; popup = null; panel = null; root.classList.toggle("hidden", true); pointers.clear(); pinch = null; drag = null; refreshPanel(); }
+  function layoutNow() {
+    const v = viewport();
+    const next = phoneLayout(v.w, v.h, v.insets);
+    if (!lay || JSON.stringify(next) !== JSON.stringify(lay)) {
+      lay = next;
+      Object.assign(canvas.style, { left: lay.stage.x + "px", top: lay.stage.y + "px", width: lay.stage.w + "px", height: lay.stage.h + "px" });
+      uiKey = ""; drawDirty = true;
+    }
+  }
+
+  return {
     get open() { return open; },
-    get model() { return model; },
-    get controller() { return ctl; },
+    get doc() { return history ? history.doc : null; },
+    get selection() { return selection; },
+    get tool() { return tool; },
     get panel() { return panel; },
+    get popup() { return popup; },
+    get grid() { return grid; },
     get dirty() { return dirty(); },
-    get validated() { return validatedNow(); },
-    openDoc, close, onUi, save, startTest, toast,
-    /** Pendant un test : le jeu reprend le rendu ; le document est conservé. */
-    suspend: detach,
-    /** Retour du test : on retrouve l'éditeur tel qu'on l'a laissé (même vue). */
+    get validated() { return !!history && status().validated; },
+    get layout() { return lay; },
+    view, root, canvas,
+    openDoc, close, onUi, save, startTest, say,
+    /** Ce qui est affiché (tests). */
+    describe: () => describe(),
+    /** Le bouton DOM d'un id (tests). */
+    find: (id) => (id === "panel:close" ? (panel ? panelClose : null) : byId.get(id) || null),
+    /** L'éditeur couvre tout l'écran : pas de barre du jeu au-dessus. */
+    barHeight: () => 0,
+    /** Pendant un test : l'éditeur se cache ; le document est conservé. */
+    suspend() { open = false; root.classList.toggle("hidden", true); pointers.clear(); drag = null; },
+    /** Retour du test : même vue. */
     resume() { attach(false); },
-    layout: () => editorLayout(layoutState()),
-    /** Le test est gagné : on enregistre la solution jouée (déjà vérifiée par le rejeu) et on revient à l'éditeur. */
+    /** Le test est gagné : la partie jouée (déjà vérifiée par le rejeu) devient la solution. */
     applyTestResult(runs, deaths, ticks) {
-      model.applyValidation(runs, deaths, ticks);
-      rebuild(); lastVersion = model.version;
-      toast(`Niveau validé : ${deaths} mort${deaths > 1 ? "s" : ""}, ${(ticks / 60).toFixed(1)} s.`, 3.5);
+      const n = setSolution(history.doc, runs);
+      n.sacrificesRequired = deaths;
+      n.maxDurationS = Math.max(30, Math.ceil((ticks / 60) * 1.6) + 5);
+      commit(n); refreshPanel();
+      say(`Niveau validé : ${deaths} mort${deaths > 1 ? "s" : ""}, ${(ticks / 60).toFixed(1)} s.`, 4);
     },
-    /** Dessine l'éditeur (appelé par la boucle de rendu). */
+    /** Dessin (appelé par la boucle de l'application). */
     render(nowMs) {
+      if (!open) return;
       const dt = lastNow ? Math.max(0, Math.min((nowMs - lastNow) / 1000, 0.1)) : 0; lastNow = nowMs;
-      painter.tick(dt);
-      if (model.version !== lastVersion) { rebuild(); lastVersion = model.version; }
-      painter.setView({ model, ctl, layout: editorLayout(layoutState()), validated: validatedNow(), now: nowMs });
-      d.renderer.draw(editState, editLevel, nowMs);
+      if (messageT > 0) { messageT -= dt; if (messageT <= 0) uiKey = ""; }
+      layoutNow();
+      if (drawDirty) {
+        drawDirty = false;
+        const dr = drag && drag.type === "draw" ? { x: Math.min(drag.x0, drag.x1), y: Math.min(drag.y0, drag.y1), w: Math.abs(drag.x1 - drag.x0), h: Math.abs(drag.y1 - drag.y0) } : null;
+        view.draw({ doc: docNow(), selection, grid: { step: grid === null ? 16 : Math.max(grid, 8), on: grid !== null }, showAllLinks: false, draft: dr, linkFrom, cursor: null });
+      }
+      const desc = describe(), key = JSON.stringify(desc);
+      if (key !== uiKey) { uiKey = key; buildUi(desc); }
+      void reducedMotion;
     },
-    /** Touches (ordinateur) : renvoie true si la touche a été utilisée. */
+    /** Touches (ordinateur) : true si la touche a servi. */
     onKey(e) {
       if (!open) return false;
       const mod = e.ctrlKey || e.metaKey;
-      if (mod && (e.code === "KeyZ")) { if (e.shiftKey) ctl.redo(); else ctl.undo(); return true; }
-      if (mod && e.code === "KeyY") { ctl.redo(); return true; }
-      if (e.code === "Delete" || e.code === "Backspace") { ctl.deleteSelection(); return true; }
-      if (e.code === "Escape") { if (panel) panel = null; else if (ctl.linking) ctl.pressProperty("link"); else if (ctl.requiring) ctl.pressProperty("require"); else if (ctl.selection) ctl.select(null); else if (ctl.tool !== "select") ctl.setTool("select"); else return false; return true; }
+      if (mod && e.code === "KeyZ") { onUi(e.shiftKey ? "redo" : "undo"); return true; }
+      if (mod && e.code === "KeyY") { onUi("redo"); return true; }
+      if (e.code === "Delete" || e.code === "Backspace") { deleteSel(); refreshPanel(); uiKey = ""; return true; }
+      if (e.code === "Escape") {
+        uiKey = "";
+        if (popup) popup = null; else if (panel) closePanel(); else if (linkFrom) linkFrom = null; else if (selection) selection = null; else if (tool !== "select") setTool("select"); else return false;
+        return true;
+      }
       return false;
     },
   };
-  return api;
 }

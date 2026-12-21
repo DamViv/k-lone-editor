@@ -133,8 +133,33 @@ export function createPlayer(opts) {
   }
   function closeChooser() { choosing = -1; if (opts.chooser) { opts.chooser.hidden = true; opts.chooser.replaceChildren(); } stepper.reset(); last = null; }
   function pick(j) { const p = choosing; closeChooser(); extra |= printerBit(p) | selectBit(j); }
-  // clic sur une station (imprimer) ; un canvas de test sans événements est toléré
-  if (typeof canvas.addEventListener === "function") canvas.addEventListener("pointerdown", (e) => { if (raf !== null && e.button === 0) click(e.offsetX, e.offsetY); });
+  // CAMÉRA DE L'ESSAI (21/12/2026), comme dans le jeu : Z = cran de zoom, C = recentrer (mêmes touches, input.js KEY_TAPS),
+  // molette = zoom autour du pointeur, glisser à la souris = vue libre (elle revient seule, camera.js FREE_RETURN_S).
+  // Un clic SANS glisser imprime à la station visée. Un canvas de test sans événements est toléré.
+  input.onTap("zoom", () => { if (raf !== null) renderer.cycleZoom(); });
+  input.onTap("recenter", () => { if (raf !== null) renderer.view.recenter(); });
+  const toLogical = (ox, oy) => ({ x: (ox / canvas.clientWidth) * LOGICAL_W, y: (oy / canvas.clientHeight) * LOGICAL_H });
+  let drag = null;                                                     // { x, y, moved } en px CSS
+  if (typeof canvas.addEventListener === "function") {
+    canvas.addEventListener("pointerdown", (e) => { if (raf !== null && e.button === 0) { drag = { x: e.offsetX, y: e.offsetY, moved: false }; if (canvas.setPointerCapture) canvas.setPointerCapture(e.pointerId); } });
+    canvas.addEventListener("pointermove", (e) => {
+      if (!drag) return;
+      const dx = e.offsetX - drag.x, dy = e.offsetY - drag.y;
+      if (!drag.moved && Math.hypot(dx, dy) < 5) return;                // petit tremblement : reste un clic
+      if (!drag.moved) { drag.moved = true; renderer.view.begin(); }
+      const k = LOGICAL_W / canvas.clientWidth;
+      renderer.view.pan(dx * k, dy * k);
+      drag.x = e.offsetX; drag.y = e.offsetY;
+    });
+    canvas.addEventListener("pointerup", (e) => { if (!drag) return; const d = drag; drag = null; if (d.moved) renderer.view.end(); else if (raf !== null) click(e.offsetX, e.offsetY); });
+    canvas.addEventListener("pointercancel", () => { if (drag && drag.moved) renderer.view.end(); drag = null; });
+    canvas.addEventListener("wheel", (e) => {
+      if (raf === null) return;
+      e.preventDefault();
+      const p = toLogical(e.offsetX, e.offsetY);
+      renderer.view.begin(); renderer.view.pinch(e.deltaY < 0 ? 1.15 : 1 / 1.15, p.x, p.y); renderer.view.end();
+    }, { passive: false });
+  }
 
   return {
     get running() { return raf !== null; },

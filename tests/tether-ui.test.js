@@ -256,7 +256,7 @@ test("app : phrase d'aide au début d'un niveau à fil ; aide du clavier ; annea
   const a = makeApp({ "fil-ui-haut": roomJson(true) }, "fil-ui-haut");
   a.frames(3);
   assert.ok(a.texts().includes(TETHER_INTRO), "phrase d'aide au début du niveau");
-  assert.match(a.hint.textContent, /relié à SA station par un fil/);
+  assert.match(a.hint.textContent, /station à bobine est relié à elle par un fil/);
   assert.equal(a.app.controls.isDieRing(), false, "robot libre : pas d'anneau");
   a.key("KeyD", true);
   let n = 0; while (!a.app.getState().robot.swing && n++ < 200) a.frames(1);

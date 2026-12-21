@@ -1,15 +1,17 @@
-// ÉDITEUR PC : zone de dessin (caméra, grille, éléments, badges de liens, sélection). Lecture seule du niveau : ce fichier
+// ÉDITEURS PC ET TÉLÉPHONE : zone de dessin (caméra, grille, éléments, badges de liens, sélection). Lecture seule du niveau : ce fichier
 // ne modifie jamais rien, il dessine ce qu'on lui donne. Aucune animation (rien ne clignote : mouvement réduit respecté).
 // Chaque élément a sa SILHOUETTE (pointes en dents, porte hachurée, bouton en barre à bosse, départ en robot, sortie en
 // cadre fléché, éléments non modifiables en pointillés) et son étiquette : jamais la couleur seule.
 
-import { elementsOf, linkBadges, linkPairs, sameRef, isResizable, LINK_MODE_LABELS } from "../src/editor/core/edit.js";
-import { WORLD_H } from "../src/editor/core/doc.js";
-import { stationGeometry, drawLock } from "../src/render/stations.js";
-import { CHASSIS } from "../src/core/chassis.js";
+import { elementsOf, linkBadges, linkPairs, sameRef, isResizable, LINK_MODE_LABELS } from "./core/edit.js";
+import { WORLD_H } from "./core/doc.js";
+import { stationGeometry, drawLock } from "../render/stations.js";
+import { CHASSIS } from "../core/chassis.js";
+import { contentBox, clientToSurface, surfaceToWorld, worldToSurface, inSquare } from "../render/coords.js";
 
-const COL = { station: "#39e0ff", squad: "#5fb4cc", checkpoint: "#5cff9d", bg: "#070910", world: "#0d1020", grid: "#1a2140", gridMajor: "#24305a", frame: "#39e0ff", block: "#2a3560", blockLine: "#5a76c8", spikes: "#ff5c7a", door: "#ffcc4d", plate: "#5cff9d", entry: "#39e0ff", exit: "#c58bff", other: "#9aa3c0", sel: "#39e0ff", text: "#e6e9f5", link: "#ffffff" };
-export const HANDLE_PX = 9;
+const COL = { station: "#39e0ff", squad: "#5fb4cc", checkpoint: "#5cff9d", bg: "#070910", world: "#0d1020", grid: "#1a2140", gridMajor: "#24305a", frame: "#39e0ff", block: "#2a3560", blockLine: "#5a76c8", spikes: "#ff5c7a", door: "#ffcc4d", plate: "#5cff9d", entry: "#39e0ff", exit: "#c58bff", other: "#9aa3c0", crumble: "#c79a5a", laser: "#ff3b5c", flip: "#ff3fa8", portal: "#b07bff", inverter: "#ff3fa8", trigger: "#ffcc4d", purge: "#7fd6ff", cleaner: "#ff9d3b", sel: "#39e0ff", text: "#e6e9f5", link: "#ffffff" };
+/** Demi-côté (px d'écran) d'une poignée DESSINÉE, et de sa zone de clic (le dessin + 4 px de tolérance, à tous les zooms). */
+export const HANDLE_DRAW_PX = 5, HANDLE_PX = 9;
 const HANDLES = ["nw", "n", "ne", "e", "se", "s", "sw", "w"];
 
 /**
@@ -22,26 +24,56 @@ export function handlePoints(r) {
 }
 
 /**
- * Zone de dessin sur un canvas.
+ * Boîte de CONTENU du canvas à l'écran (px CSS, fractions comprises : mise à l'échelle de Windows, zoom du navigateur).
  * @param {HTMLCanvasElement} canvas
  */
-export function createView(canvas) {
+export function canvasBox(canvas) {
+  const cs = typeof getComputedStyle === "function" ? getComputedStyle(canvas) : null, n = (v) => parseFloat(v) || 0;
+  const side = (p, k) => (cs ? { left: n(cs[p + "Left" + k]), top: n(cs[p + "Top" + k]), right: n(cs[p + "Right" + k]), bottom: n(cs[p + "Bottom" + k]) } : {});
+  const rect = canvas.getBoundingClientRect ? canvas.getBoundingClientRect() : { left: 0, top: 0, width: canvas.clientWidth || 1, height: canvas.clientHeight || 1 };   // (repli : faux canvas des tests)
+  return contentBox(rect, side("border", "Width"), side("padding", ""));
+}
+
+/**
+ * Zone de dessin sur un canvas.
+ * Repère « écran » de ce fichier = SURFACE (src/render/coords.js) : px CSS de la zone tels qu'au dernier dessin. Le dessin se fait
+ * dans l'image du canvas (canvas.width × canvas.height px physiques, dpr px physiques par unité de surface), que le navigateur
+ * étire sur la boîte de contenu : un clic est converti par CETTE image (clientToSurface), donc il tombe toujours sur ce qui
+ * est dessiné, même si la zone a changé de taille depuis le dernier dessin.
+ * @param {HTMLCanvasElement} canvas
+ * @param {{dpr?:()=>number, box?:()=>{left:number,top:number,width:number,height:number}}} [env] mesures (tests)
+ */
+export function createView(canvas, env = {}) {
   const ctx = canvas.getContext("2d");
-  const cam = { zoom: 1, ox: 0, oy: 0 };          // (ox, oy) = point du monde au coin haut-gauche ; zoom = px CSS par px du monde
+  const cam = { zoom: 1, ox: 0, oy: 0 };          // (ox, oy) = point du monde au coin haut-gauche ; zoom = unités de surface par px du monde
   let dpr = 1, cssW = 1, cssH = 1;
+  const readDpr = env.dpr || (() => (typeof window !== "undefined" && window.devicePixelRatio) || 1);
+  const readBox = env.box || (() => canvasBox(canvas));
+  const camXY = () => ({ x: cam.ox, y: cam.oy, zoom: cam.zoom });
 
   const view = {
     cam,
-    /** Taille réelle du canvas (à appeler quand la fenêtre change). */
+    /**
+     * Taille réelle du canvas : la boîte de contenu MESURÉE (fractions comprises) × devicePixelRatio. Appelée à chaque dessin :
+     * la zone change de taille sans que la fenêtre change (bandeau des contrôles, panneaux), et la mise à l'échelle de Windows
+     * ou le zoom du navigateur changent devicePixelRatio. Rien ne bouge si rien n'a changé.
+     * @returns {boolean} la taille a-t-elle changé ?
+     */
     resize() {
-      dpr = window.devicePixelRatio || 1;
-      cssW = Math.max(1, canvas.clientWidth); cssH = Math.max(1, canvas.clientHeight);
-      canvas.width = Math.round(cssW * dpr); canvas.height = Math.round(cssH * dpr);
+      const b = readBox(), d = readDpr();
+      const w = Math.max(1, Math.round(b.width * d)), h = Math.max(1, Math.round(b.height * d));
+      if (w === canvas.width && h === canvas.height && d === dpr) return false;
+      dpr = d; canvas.width = w; canvas.height = h;
+      cssW = w / dpr; cssH = h / dpr;                                   // la surface EXACTE de l'image (pas la taille CSS arrondie)
+      return true;
     },
-    toWorld: (sx, sy) => ({ x: cam.ox + sx / cam.zoom, y: cam.oy + sy / cam.zoom }),
-    toScreen: (wx, wy) => ({ x: (wx - cam.ox) * cam.zoom, y: (wy - cam.oy) * cam.zoom }),
+    /** Point CLIENT (clientX, clientY) → surface (« écran » de ce fichier), par l'image du canvas telle qu'elle est affichée. */
+    clientToScreen: (cx, cy) => clientToSurface(readBox(), { w: canvas.width / dpr, h: canvas.height / dpr }, cx, cy),
+    toWorld: (sx, sy) => surfaceToWorld(camXY(), sx, sy),
+    toScreen: (wx, wy) => worldToSurface(camXY(), wx, wy),
     /** Cadre tout le monde dans la zone. */
     fit(worldW) {
+      view.resize();                                                    // taille ACTUELLE de la zone (sinon cadrage sur une taille périmée)
       const m = 40, z = Math.min((cssW - 2 * m) / worldW, (cssH - 2 * m) / WORLD_H);
       cam.zoom = Math.max(0.1, z);
       cam.ox = -(cssW / cam.zoom - worldW) / 2; cam.oy = -(cssH / cam.zoom - WORLD_H) / 2;
@@ -53,14 +85,27 @@ export function createView(canvas) {
       cam.ox = before.x - sx / cam.zoom; cam.oy = before.y - sy / cam.zoom;
     },
     panBy(dsx, dsy) { cam.ox -= dsx / cam.zoom; cam.oy -= dsy / cam.zoom; },
+    /** Cadre une zone du monde (alerte touchée) : zoom pour qu'elle tienne, centrée. */
+    frame(r) {
+      view.resize();
+      const m = 60, z = Math.min((cssW - 2 * m) / Math.max(r.w, 40), (cssH - 2 * m) / Math.max(r.h, 40));
+      cam.zoom = Math.min(4, Math.max(0.15, z));
+      cam.ox = r.x + r.w / 2 - cssW / cam.zoom / 2; cam.oy = r.y + r.h / 2 - cssH / cam.zoom / 2;
+    },
     /**
      * Poignée sous un point de l'écran pour un rectangle du monde, ou null.
      * @returns {string|null}
      */
-    handleAt(r, sx, sy) {
+    handleAt(r, sx, sy, half = HANDLE_PX) {          // half : demi-côté de la zone de toucher (px d'écran ; téléphone : 24 = 48 dp)
       const pts = handlePoints(r);
-      for (const h of HANDLES) { const p = view.toScreen(pts[h][0], pts[h][1]); if (Math.abs(p.x - sx) <= HANDLE_PX && Math.abs(p.y - sy) <= HANDLE_PX) return h; }
-      return null;
+      let best = null, bd = Infinity;                                  // poignées qui se chevauchent (petit objet, fort dézoom) : la PLUS PROCHE
+      for (const h of HANDLES) {
+        const p = view.toScreen(pts[h][0], pts[h][1]);
+        if (!inSquare(p.x, p.y, sx, sy, half)) continue;          // px d'écran : même zone à tous les zooms
+        const d = Math.hypot(p.x - sx, p.y - sy);
+        if (d < bd) { bd = d; best = h; }
+      }
+      return best;
     },
     draw,
   };
@@ -69,6 +114,7 @@ export function createView(canvas) {
    * @param {{doc:Object, selection:Object|null, grid:{step:number,on:boolean}, showAllLinks:boolean, draft:{x:number,y:number,w:number,h:number}|null, linkFrom:Object|null, cursor:{x:number,y:number}|null}} m
    */
   function draw(m) {
+    view.resize();                                                      // zone redimensionnée sans que la fenêtre change : l'image suit
     const doc = m.doc, W = typeof doc.width === "number" && doc.width > 0 ? doc.width : 1280;
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     ctx.fillStyle = COL.bg; ctx.fillRect(0, 0, cssW, cssH);
@@ -86,21 +132,21 @@ export function createView(canvas) {
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     ctx.font = "12px system-ui, 'Segoe UI', sans-serif"; ctx.textBaseline = "alphabetic";
     label(`Monde ${W} × ${WORLD_H} px (hauteur fixe)`, 0, -6, COL.frame, "left");
-    if (doc.view && typeof doc.view.x === "number") label("Vue fixe (non modifiable pour l'instant)", doc.view.x + 4, doc.view.y + 14, COL.other, "left");
+    if (doc.view && typeof doc.view.x === "number") label(`Vue fixe ${doc.view.w} × ${doc.view.h} (outil ▭ pour la refaire)`, doc.view.x + 4, doc.view.y + 14, COL.other, "left");
     const rectById = {};
-    for (const e of els) if (e.ref.kind === "trap" || e.ref.kind === "plate") rectById[e.ref.kind + ":" + e.ref.id] = e.rect;
+    for (const e of els) if (e.ref.kind === "trap" || e.ref.kind === "plate" || e.ref.kind === "trigger") rectById[e.ref.kind + ":" + e.ref.id] = e.rect;
     const sel = m.selection;
     for (const pr of linkPairs(doc)) {
-      const show = m.showAllLinks || (sel && ((sel.kind === "plate" && sel.id === pr.plate) || (sel.kind === "trap" && sel.id === pr.trap)));
+      const show = m.showAllLinks || (sel && ((sel.kind === "plate" && sel.id === pr.plate) || (sel.kind === "trigger" && sel.id === pr.trigger) || (sel.kind === "trap" && sel.id === pr.trap)));
       if (!show) continue;
-      const a = rectById["plate:" + pr.plate], b = rectById["trap:" + pr.trap];
-      if (a && b) linkLine(a, b, LINK_MODE_LABELS[pr.mode] || pr.mode);
+      const a = pr.trigger ? rectById["trigger:" + pr.trigger] : rectById["plate:" + pr.plate], b = rectById["trap:" + pr.trap];
+      if (a && b) linkLine(a, b, pr.trigger ? "déclenche" : LINK_MODE_LABELS[pr.mode] || pr.mode);
     }
     if (m.linkFrom && m.cursor) { const a = els.find((e) => sameRef(e.ref, m.linkFrom)); if (a) linkLine(a.rect, { x: m.cursor.x, y: m.cursor.y, w: 0, h: 0 }, "lien…"); }
     for (const e of els) elementLabel(e);
     const badges = linkBadges(doc);
     for (const e of els) {
-      const letters = e.ref.kind === "trap" ? (badges.traps[e.ref.id] ? [badges.traps[e.ref.id]] : null) : e.ref.kind === "plate" ? badges.plates[e.ref.id] : null;
+      const letters = e.ref.kind === "trap" ? (badges.traps[e.ref.id] ? [badges.traps[e.ref.id]] : null) : e.ref.kind === "plate" ? badges.plates[e.ref.id] : e.ref.kind === "trigger" ? badges.triggers[e.ref.id] : null;
       if (letters) badge(e.rect, letters.join(" "));
     }
     if (sel) { const e = els.find((el) => sameRef(el.ref, sel)); if (e) selectionBox(e.rect, isResizable(doc, sel)); }
@@ -157,12 +203,25 @@ export function createView(canvas) {
       return;
     }
     if (e.kind === "plate") {
-      const p = doc.plates.find((x) => x.id === e.ref.id), down = p.facing === "DOWN";
-      ctx.fillStyle = COL.plate; ctx.fillRect(r.x, r.y, r.w, r.h);
+      const p = doc.plates.find((x) => x.id === e.ref.id), down = p.facing === "DOWN", k = p.kind || "PLATE";
+      ctx.fillStyle = COL.plate; ctx.strokeStyle = COL.plate;
+      if (k === "DETECTOR") {                                            // DÉTECTEUR : zone du faisceau en tirets, œil au centre
+        ctx.setLineDash([3 * px, 3 * px]); ctx.strokeRect(r.x, r.y, r.w, r.h); ctx.setLineDash([]);
+        ctx.beginPath(); ctx.ellipse(r.x + r.w / 2, r.y + r.h / 2, Math.min(r.w, 16) / 2, Math.min(r.h, 10) / 2, 0, 0, Math.PI * 2); ctx.stroke();
+        return;
+      }
+      ctx.fillRect(r.x, r.y, r.w, r.h);
+      if (k === "SWITCH") {                                              // INTERRUPTEUR : levier incliné (pas de bosse)
+        const bx = r.x + r.w / 2, by = down ? r.y + r.h : r.y;
+        ctx.lineWidth = 2 * px; ctx.beginPath(); ctx.moveTo(bx, by); ctx.lineTo(bx + 6, by + (down ? 9 : -9)); ctx.stroke();
+        return;
+      }
       const bw = r.w * 0.5, bh = Math.max(2, r.h * 0.6);                 // BOSSE du bouton, du côté où on appuie
       ctx.fillRect(r.x + (r.w - bw) / 2, down ? r.y + r.h : r.y - bh, bw, bh);
+      if (p.minMass > 1) { ctx.fillStyle = "#070910"; ctx.fillRect(r.x + 2, r.y + 1, Math.max(1, r.w - 4), Math.max(1, r.h - 2)); }   // LOURD : barre creuse
       return;
     }
+    if (drawMore(doc, e, px)) return;
     if (e.kind === "entry") {                                            // DÉPART : silhouette de robot (corps arrondi, deux yeux)
       ctx.strokeStyle = COL.entry; ctx.lineWidth = 2 * px;
       roundRect(r.x, r.y, r.w, r.h, 5); ctx.stroke();
@@ -192,6 +251,53 @@ export function createView(canvas) {
     ctx.strokeStyle = COL.other; ctx.setLineDash([4 * px, 4 * px]); ctx.strokeRect(r.x, r.y, r.w, r.h); ctx.setLineDash([]);   // NON MODIFIABLE : pointillés
   }
 
+  /** ÉTAPES 4a à 4c : silhouettes des pièges, zones et nettoyeurs (toujours une forme, jamais la couleur seule). */
+  function drawMore(doc, e, px) {
+    const r = e.rect, t = e.ref.kind === "trap" ? doc.traps.find((x) => x.id === e.ref.id) : null, p = (t && t.params) || {};
+    const glyph = (txt, color, size = 14) => { ctx.fillStyle = color; ctx.font = `bold ${size}px system-ui, sans-serif`; ctx.textAlign = "center"; ctx.textBaseline = "middle"; ctx.fillText(txt, r.x + r.w / 2, r.y + r.h / 2); ctx.textBaseline = "alphabetic"; };
+    if (e.kind === "crumble") {                                          // SOL FRIABLE : bloc fendu (zigzag)
+      ctx.fillStyle = "rgba(199,154,90,0.35)"; ctx.fillRect(r.x, r.y, r.w, r.h); ctx.strokeStyle = COL.crumble; ctx.strokeRect(r.x, r.y, r.w, r.h);
+      ctx.beginPath(); const n = Math.max(2, Math.round(r.w / 12));
+      for (let k = 0; k <= n; k++) { const x = r.x + (k * r.w) / n, y = r.y + (k % 2 ? r.h * 0.75 : r.h * 0.25); if (k) ctx.lineTo(x, y); else ctx.moveTo(x, y); }
+      ctx.stroke(); return true;
+    }
+    if (e.kind === "laser") {                                            // LASER : faisceau + boîtier d'émetteur du côté choisi
+      const em = p.emitter || "TOP", vert = em === "TOP" || em === "BOTTOM";
+      ctx.strokeStyle = COL.laser; ctx.lineWidth = 2 * px; if (p.pulse) ctx.setLineDash([6 * px, 4 * px]);
+      ctx.beginPath(); if (vert) { ctx.moveTo(r.x + r.w / 2, r.y); ctx.lineTo(r.x + r.w / 2, r.y + r.h); } else { ctx.moveTo(r.x, r.y + r.h / 2); ctx.lineTo(r.x + r.w, r.y + r.h / 2); }
+      ctx.stroke(); ctx.setLineDash([]);
+      ctx.fillStyle = COL.laser; const b = 8;
+      if (em === "TOP") ctx.fillRect(r.x + r.w / 2 - b, r.y, 2 * b, b); else if (em === "BOTTOM") ctx.fillRect(r.x + r.w / 2 - b, r.y + r.h - b, 2 * b, b);
+      else if (em === "LEFT") ctx.fillRect(r.x, r.y + r.h / 2 - b, b, 2 * b); else ctx.fillRect(r.x + r.w - b, r.y + r.h / 2 - b, b, 2 * b);
+      return true;
+    }
+    if (e.kind === "gravityFlip") { ctx.strokeStyle = COL.flip; ctx.setLineDash([5 * px, 3 * px]); ctx.strokeRect(r.x, r.y, r.w, r.h); ctx.setLineDash([]); glyph("↕", COL.flip, 18); return true; }
+    if (e.kind === "portal") {                                           // PORTAIL : anneau ovale ; sens unique = flèche
+      ctx.strokeStyle = COL.portal; ctx.lineWidth = 3 * px; ctx.beginPath(); ctx.ellipse(r.x + r.w / 2, r.y + r.h / 2, r.w / 2, r.h / 2, 0, 0, Math.PI * 2); ctx.stroke();
+      glyph(p.oneWay ? "→" : "◎", COL.portal, 14); return true;
+    }
+    if (e.kind === "inverter") {                                         // INVERSEUR : pastille + flèche ↑ / ↓ ; LOCAL : flèche dans un cadre
+      ctx.fillStyle = COL.inverter; ctx.fillRect(r.x, r.y, r.w, r.h);
+      const up = p.dir !== "DOWN", cx = r.x + r.w / 2, y0 = up ? r.y : r.y + r.h, y1 = up ? r.y - 26 : r.y + r.h + 26;
+      ctx.strokeStyle = COL.inverter; ctx.lineWidth = 2 * px; ctx.beginPath(); ctx.moveTo(cx, y0); ctx.lineTo(cx, y1); ctx.moveTo(cx - 6, y1 + (up ? 6 : -6)); ctx.lineTo(cx, y1); ctx.lineTo(cx + 6, y1 + (up ? 6 : -6)); ctx.stroke();
+      if (p.scope === "LOCAL") ctx.strokeRect(cx - 10, Math.min(y0, y1) - 3, 20, 32);
+      return true;
+    }
+    if (e.kind === "trigger") { ctx.strokeStyle = COL.trigger; ctx.setLineDash([2 * px, 4 * px]); ctx.strokeRect(r.x, r.y, r.w, r.h); ctx.setLineDash([]); glyph("⌖", COL.trigger, 16); return true; }
+    if (e.kind === "purge") {                                            // PURGE : zone pointillée semée d'étincelles
+      ctx.strokeStyle = COL.purge; ctx.setLineDash([1.5 * px, 3 * px]); ctx.strokeRect(r.x, r.y, r.w, r.h); ctx.setLineDash([]);
+      glyph("✧ ✧", COL.purge, 13); return true;
+    }
+    if (e.kind === "cleaner") {                                          // NETTOYEUR : rond (JANITOR) ; GARDIEN : losange (WARDEN)
+      const c = doc.cleaners.find((x) => x.id === e.ref.id), cx = r.x + r.w / 2, cy = r.y + r.h / 2;
+      ctx.strokeStyle = COL.cleaner; ctx.lineWidth = 2 * px; ctx.beginPath();
+      if (c.behavior === "WARDEN") { ctx.moveTo(cx, r.y); ctx.lineTo(r.x + r.w, cy); ctx.lineTo(cx, r.y + r.h); ctx.lineTo(r.x, cy); ctx.closePath(); }
+      else ctx.ellipse(cx, cy, r.w / 2, r.h / 2, 0, 0, Math.PI * 2);
+      ctx.stroke(); ctx.fillStyle = COL.cleaner; ctx.fillRect(cx - 2, cy - 2, 4, 4);
+      return true;
+    }
+    return false;
+  }
   /** STATION : porte et chapeau aux proportions du jeu (render/stations.js), corps proposés dans le chapeau, robot pré-imprimé, cadenas. */
   function drawStation(doc, e, px) {
     const st = doc.stations.find((x) => x.id === e.ref.id), bodies = (st.bodies || []).filter((c) => CHASSIS[c]);
@@ -234,7 +340,7 @@ export function createView(canvas) {
     if (e.kind === "exit") return label("SORTIE", r.x + r.w / 2, r.y - 4 / cam.zoom, COL.exit, "center");
     if (e.kind === "other") return label(e.label + " · non modifiable", r.x, r.y - 3 / cam.zoom, COL.other, "left");
     if (w < 24 && e.kind !== "door") return;                           // trop petit à ce zoom : l'étiquette gênerait
-    const color = { spikes: COL.spikes, door: COL.door, plate: COL.plate, station: COL.station, squad: COL.squad, checkpoint: COL.checkpoint }[e.kind] || COL.text;
+    const color = { spikes: COL.spikes, door: COL.door, plate: COL.plate, station: COL.station, squad: COL.squad, checkpoint: COL.checkpoint, crumble: COL.crumble, laser: COL.laser, gravityFlip: COL.flip, portal: COL.portal, inverter: COL.inverter, trigger: COL.trigger, purge: COL.purge, cleaner: COL.cleaner }[e.kind] || COL.text;
     label(e.label, r.x, r.y - 3 / cam.zoom, color, "left");
   }
 
@@ -268,8 +374,9 @@ export function createView(canvas) {
     const pts = handlePoints(r);
     for (const h of HANDLES) {
       const p = view.toScreen(pts[h][0], pts[h][1]);
-      ctx.fillStyle = "#070910"; ctx.fillRect(p.x - 5, p.y - 5, 10, 10);
-      ctx.strokeStyle = COL.sel; ctx.strokeRect(p.x - 5, p.y - 5, 10, 10);
+      const k = HANDLE_DRAW_PX;
+      ctx.fillStyle = "#070910"; ctx.fillRect(p.x - k, p.y - k, 2 * k, 2 * k);
+      ctx.strokeStyle = COL.sel; ctx.strokeRect(p.x - k, p.y - k, 2 * k, 2 * k);
     }
   }
 

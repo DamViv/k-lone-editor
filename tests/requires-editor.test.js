@@ -6,9 +6,6 @@ import { createGame, stepGame } from "../src/core/game.js";
 import { createRenderer } from "../src/render/renderer.js";
 import { px } from "../src/core/constants.js";
 import { newLevelDoc, createEditorModel, validateDoc } from "../src/editor/model.js";
-import { createEditorController } from "../src/editor/controller.js";
-import { createEditorPainter } from "../src/editor/draw.js";
-import { editorLayout } from "../src/editor/ui.js";
 
 const fresh = () => createEditorModel(newLevelDoc("t"));
 const loads = (d) => { try { buildLevel(d, { allowEmptyPlates: true }); return true; } catch (_) { return false; } };
@@ -63,46 +60,10 @@ test("supprimer un bouton le retire des prérequis des autres (aucun prérequis 
   assert.ok(loads(m.doc));
 });
 
-test("contrôleur : « DÉPEND D'UN BOUTON » puis un toucher sur l'autre bouton ; un 2e toucher le retire ; ailleurs, un message ; relier un piège annule ce mode", () => {
-  const model = fresh(), toasts = [];
-  const ctl = createEditorController(model, { toast: (t) => toasts.push(t) });
-  const tap = (x, y) => { ctl.down(x, y, 1); ctl.up(x, y, 1); };
-  model.addPlate(200, 640); const b = model.addPlate(400, 640);
-  ctl.select(b);
-  assert.equal(ctl.pressProperty("require"), true); assert.equal(ctl.requiring, true);
-  assert.ok(toasts.some((t) => /EN PREMIER/.test(t)));
-  tap(200, 636);
-  assert.deepEqual(model.doc.plates[1].requires.ids, ["plate1"]); assert.ok(toasts.some((t) => /qu'après/.test(t)));
-  tap(200, 636);
-  assert.equal(model.doc.plates[1].requires, undefined);
-  tap(900, 300); assert.ok(toasts.some((t) => /qui doit être activé en premier/.test(t)));
-  tap(400, 636); assert.ok(toasts.some((t) => /lui-même/.test(t)));
-  assert.equal(ctl.requiring, true, "reste en mode jusqu'à ce qu'on le quitte");
-  ctl.pressProperty("link"); assert.equal(ctl.requiring, false); assert.equal(ctl.linking, true);
-  ctl.pressProperty("require"); assert.equal(ctl.linking, false); assert.equal(ctl.requiring, true);
-  ctl.select(null); assert.equal(ctl.requiring, false);
-});
-
-test("interface : le bouton « DÉPEND D'UN BOUTON » s'allume pendant la sélection ; validation : un prérequis traversable est signalé", () => {
-  const lay = editorLayout({ panel: null, canUndo: false, canRedo: false, hasSelection: true, canDelete: true, tool: "select", props: [{ id: "require", label: "X" }, { id: "link", label: "Y" }], validated: false, doc: newLevelDoc("t"), info: [], linking: false, requiring: true });
-  assert.equal(lay.props.find((p) => p.id === "prop:require").active, true); assert.equal(lay.props.find((p) => p.id === "prop:link").active, false);
+test("validation : un prérequis traversable est signalé", () => {
   const { m, a, b } = three();
   m.toggleRequire(b.index, a.index); m.cycleProperty(a, "ghost");
   assert.ok(validateDoc(m.doc).warnings.some((w) => /dépend d'un bouton traversable/.test(w)));
-});
-
-test("dessin : un bouton sélectionné montre ses prérequis (« APRÈS » / « TANT QUE ») et ceux qu'il débloque (« DÉBLOQUE »)", () => {
-  const texts = (m, sel) => {
-    const out = []; const ctx = new Proxy({}, { get: (t, k) => (k in t ? t[k] : k === "fillText" ? (s) => out.push(s) : () => ({ addColorStop() {} })), set: (t, k, v) => { t[k] = v; return true; } });
-    const ctl = createEditorController(m, { toast() {} }), painter = createEditorPainter(); ctl.select(sel);
-    painter.setView({ model: m, ctl, layout: editorLayout({ panel: null, canUndo: false, canRedo: false, hasSelection: true, canDelete: true, tool: "select", props: [], validated: false, doc: m.doc, info: [], linking: false }), validated: false, now: 0 });
-    painter.world(ctx, { x: 0, y: 0, zoom: 1 }); return out;
-  };
-  const { m, a, b } = three();
-  m.toggleRequire(b.index, a.index);
-  assert.ok(texts(m, b).includes("APRÈS")); assert.ok(texts(m, a).includes("DÉBLOQUE"));
-  m.cycleProperty(b, "requireMode");
-  assert.ok(texts(m, b).includes("TANT QUE")); assert.ok(texts(m, a).includes("DÉBLOQUE (tant que)"));
 });
 
 test("DE L'ÉDITEUR AU MOTEUR : le bouton verrouillé posé dans l'éditeur ne marche qu'après l'autre", () => {

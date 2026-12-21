@@ -12,9 +12,15 @@ import { STATUS, checkLevel, verify, displayStatus, gameplayKey, saveCheck } fro
 import { emptyLevel, newLevelId } from "../src/editor/core/doc.js";
 import {
   EditError, createHistory, snapTo, GRID_STEPS, DEFAULT_GRID, FREE_STEP, DEFAULT_SIZE, PLATE_SIZE, ROBOT_SIZE, EXIT_SIZE,
-  addRect, addPlate, setEntry, setExit, moveTo, snapPosition, placeOnGrid, resizeTo, resizeRect, removeRef, duplicateRef, setProp, setName, setSolution,
-  toggleLink, setLinkMode, hitTest, rectOf, isEditable, isResizable, sameRef, linkBadges,
+  addRect, addPlate, setEntry, setExit, moveTo, snapPosition, placeOnGrid, resizeTo, dragHandle, isDrag, removeRef, duplicateRef, setProp, setName, setSolution,
+  toggleLink, setLinkMode, hitTest, rectOf, isEditable, isResizable, sameRef, linkBadges, addCleaner, toggleTriggerLink, CLEANER_SIZE,
 } from "../src/editor/core/edit.js";
+import {
+  setOption, setWidth, setView, setSeed, setRequires, setActivation, setLoops, setTether, setStationTether, setStationGravity,
+  setDifficulty, setTags, setDesignNotes,
+} from "../src/editor/core/settings.js";
+import { designChecks, DENSITY_PX } from "../src/editor/core/checks.js";
+import { LOOP_TICKS_DEFAULT } from "../src/core/constants.js";
 import {
   switchStartMode, addStation, setStationBody, setStationPre, setStationUnlock, setBudgetTotal, setBudgetPer, setRosterBody, chooseStartChassis,
   setTeam, addSquad, setSquadChassis, addCheckpoint, setLevelGravity, setMaxCarcasses, rosterOf, CHECKPOINT_SIZE,
@@ -22,8 +28,9 @@ import {
 import { rle, replay } from "../src/core/replay.js";
 import { FAMILIES, TOOLS } from "../src/editor/core/options.js";
 import { toolState } from "../src/editor/core/rules.js";
-import { createView } from "./view.js";
-import { createProps } from "./props.js";
+import { createView } from "../src/editor/view.js";
+import { createProps } from "../src/editor/props.js";
+import { TOOL_HINTS, DRAW_TOOLS, CLICK_TOOLS, FIELD_TOOLS, ACTIONS, applyFieldTool, applyClickTool, applyDrawTool, moveSnapped, surfaceReach } from "../src/editor/core/tools.js";
 import { createPlayer } from "./play.js";
 
 /** Clé du stockage de la page PC (jamais lue par le jeu ; les clés du jeu ne sont pas touchées). */
@@ -39,20 +46,11 @@ const STATUS_LOOK = {
 
 /** Palette par familles (§7.11), construite depuis la table du cœur (options.js, TOOLS). Outil d'une étape suivante, ou
  * qui ferait refuser le niveau (rules.js, toolState) : grisé, avec sa raison écrite. */
-const AVAILABLE_STEPS = new Set(["1b", "4d"]);
+const AVAILABLE_STEPS = new Set(["1b", "4a", "4b", "4c", "4d", "4e"]);
+/** Longueur du fil proposée quand on l'ajoute (px ; réglable ensuite, 40 à 2000). */
+/** Outils qui se TRACENT (rectangle ; clic seul = taille par défaut). */
 const PALETTE = [["Sélection", TOOLS.filter((t) => t.family === null)],
   ...Object.entries(FAMILIES).map(([k, name]) => [name, TOOLS.filter((t) => t.family === k)]).filter(([, items]) => items.length)];
-const TOOL_HINTS = {
-  select: "Cliquez un élément pour le choisir, glissez pour le déplacer, tirez une poignée pour le redimensionner.",
-  block: "Tracez un rectangle (clic seul : 64 × 32).", spikes: "Tracez des pointes (clic seul : 64 × 16). Collées sous un bloc, elles pendent.",
-  door: "Tracez une porte (clic seul : 20 × 120). Plus large que haute = trappe.", plate: "Cliquez pour poser un bouton, puis reliez-le avec l'outil LIEN.",
-  link: "Cliquez un bouton puis une porte (ou l'inverse) : ajoute le lien, ou le retire s'il existe.",
-  entry: "Cliquez pour poser le départ (un seul).", exit: "Cliquez pour poser la sortie (une seule).",
-  station: "Cliquez pour poser une station (4 au plus). Ses corps, son robot pré-imprimé et son verrou : panneau de droite.",
-  squad: "Cliquez pour poser un robot en veille (7 au plus). Son corps : panneau de droite.",
-  checkpoint: "Cliquez pour poser un point de contrôle (zone de passage 40 × 80).",
-  team: "Équipe finie ajoutée : réglez son ordre et ses corps dans les réglages du niveau.",
-};
 
 const $ = (id) => document.getElementById(id);
 const reducedMotion = window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
@@ -61,6 +59,7 @@ const clone = (o) => JSON.parse(JSON.stringify(o));
 // ---------------------------------------------------------------- état de la page
 
 let relay = null;                         // client du relais (développement seulement)
+let dirHandle = null;                     // dossier choisi par File System Access (page construite, Chrome / Edge)
 let persoIds = [];                        // ids connus de levels/perso/
 let history = null;                       // historique du niveau (annuler / rétablir)
 let source = { kind: "new" };             // d'où vient le niveau : new | file | text | perso {id, mtime}
@@ -69,7 +68,7 @@ let verifiedKey = null;                   // clé du dernier état dont la solut
 let selection = null, tool = "select", linkFrom = null;
 let preview = null, drag = null, cursor = null;
 let spaceHeld = false, altHeld = false;
-const prefs = { grid: DEFAULT_GRID, gridOn: true, showAllLinks: false };
+const prefs = { grid: DEFAULT_GRID, gridOn: true, showAllLinks: false, density: DENSITY_PX };
 
 const doc = () => preview || history.doc;
 const view = createView($("edit-canvas"));
@@ -91,6 +90,7 @@ function loadStored() {
       if (GRID_STEPS.includes(d.prefs.grid)) prefs.grid = d.prefs.grid;
       if (typeof d.prefs.gridOn === "boolean") prefs.gridOn = d.prefs.gridOn;
       if (typeof d.prefs.showAllLinks === "boolean") prefs.showAllLinks = d.prefs.showAllLinks;
+      if (Number.isInteger(d.prefs.density) && d.prefs.density >= 320) prefs.density = d.prefs.density;
     }
     if (d && d.draft && d.draft.doc && typeof d.draft.doc === "object" && !Array.isArray(d.draft.doc)) return d.draft;
   } catch (_) { /* brouillon illisible : on repart d'un niveau vide */ }
@@ -123,8 +123,9 @@ function refresh() {
   $("status").textContent = `${look.icon} ${look.text}`;
   $("status").title = st.errors.join(" ; ");
   if (selection && !rectOf(d, selection)) selection = null;
-  props.render({ doc: d, selection, status: st, hint: TOOL_HINTS[tool] });
+  props.render({ doc: d, selection, status: st, hint: TOOL_HINTS[tool], prefs });
   renderTools();
+  renderChecks(d);
   $("btn-undo").disabled = !history.canUndo();
   $("btn-redo").disabled = !history.canRedo();
   $("btn-replay").disabled = !(Array.isArray(d.declaredSolution) && d.declaredSolution.length) || st.state === STATUS.INVALID;
@@ -162,10 +163,27 @@ function renderTools() {
   }
 }
 
+/** CONTRÔLES DE DESIGN (étape 6) : alertes en direct ; cliquer une alerte choisit l'objet en cause et le cadre. */
+function renderChecks(d) {
+  const box = $("checks"), list = designChecks(d, { density: prefs.density });
+  box.replaceChildren();
+  if (!list.length) return;
+  const h = document.createElement("span"); h.className = "cklabel"; h.textContent = `Contrôles (${list.length}) :`; box.append(h);
+  for (const a of list.slice(0, 40)) {
+    const b = document.createElement("button"); b.type = "button"; b.className = "ck"; b.textContent = a.text;
+    b.addEventListener("click", () => {
+      if (a.ref && rectOf(history.doc, a.ref)) selection = a.ref;
+      if (a.rect) view.frame(a.rect);
+      refresh(); showCoords();
+    });
+    box.append(b);
+  }
+}
+
 function setTool(id) {
-  if (id === "team") {                                                    // ÉQUIPE : un champ du niveau, pas un objet à poser
+  if (FIELD_TOOLS.has(id)) {                                              // BOUCLES, FIL, ÉQUIPE : des champs du niveau, pas des objets à poser
     tool = "select"; linkFrom = null; selection = null;
-    if (run(() => setTeam(history.doc, { mode: "FREE", bodies: [rosterOf(history.doc)[0]] }))) say(TOOL_HINTS.team, "good");
+    if (run(() => applyFieldTool(history.doc, id))) say(TOOL_HINTS[id], "good");
     refresh();
     return;
   }
@@ -199,12 +217,8 @@ function run(fn) {
 /** Actions demandées par le panneau des propriétés. */
 function act(op, ...a) {
   const d = history.doc;
-  if (op === "move") run(() => moveTo(d, a[0], a[1], a[2]));
-  else if (op === "resize") run(() => resizeTo(d, a[0], a[1]));
-  else if (op === "prop") run(() => setProp(d, a[0], a[1], a[2]));
-  else if (op === "linkMode") run(() => setLinkMode(d, a[0], a[1], a[2]));
+  if (ACTIONS[op] && op !== "unlink" && op !== "width") { run(() => ACTIONS[op](d, ...a)); return; }   // actions du cœur (src/editor/core/tools.js)
   else if (op === "unlink") { const r = run(() => toggleLink(d, a[0], a[1])); if (r) say("Lien retiré.", "good"); }
-  else if (op === "name") run(() => setName(d, a[0]));
   else if (op === "duplicate") duplicate();
   else if (op === "delete") removeSelection();
   else if (op === "startMode") {
@@ -214,17 +228,8 @@ function act(op, ...a) {
     if (!window.confirm(`${what} retire : ${r.removed.join(", ")}. Continuer ?`)) return;
     selection = null; commit(r.doc); say(`Mode de départ changé. Retiré : ${r.removed.join(", ")}.`, "good");
   }
-  else if (op === "stationBody") run(() => setStationBody(d, a[0], a[1], a[2]));
-  else if (op === "stationPre") run(() => setStationPre(d, a[0], a[1]));
-  else if (op === "stationUnlock") run(() => setStationUnlock(d, a[0], a[1]));
-  else if (op === "budgetTotal") run(() => setBudgetTotal(d, a[0]));
-  else if (op === "budgetPer") run(() => setBudgetPer(d, a[0], a[1]));
-  else if (op === "rosterBody") run(() => setRosterBody(d, a[0], a[1]));
-  else if (op === "startChassis") run(() => chooseStartChassis(d, a[0]));
-  else if (op === "team") run(() => setTeam(d, a[0]));
-  else if (op === "squadChassis") run(() => setSquadChassis(d, a[0], a[1]));
-  else if (op === "gravity") run(() => setLevelGravity(d, a[0]));
-  else if (op === "maxCarcasses") run(() => setMaxCarcasses(d, a[0]));
+  else if (op === "width") { if (run(() => setWidth(d, a[0]))) { view.fit(a[0]); requestDraw(); } }
+  else if (op === "density") { prefs.density = a[0]; saveDraft(); refresh(); }
   else if (op === "test") startPlay("play");
   else if (op === "replay") startPlay("replay");
 }
@@ -253,7 +258,8 @@ function redo() { if (history.redo()) { saveDraft(); refresh(); } }
 
 // ---------------------------------------------------------------- souris
 
-const screenPt = (e) => { const b = $("edit-canvas").getBoundingClientRect(); return { x: e.clientX - b.left, y: e.clientY - b.top }; };
+// clic → « écran » de la vue par l'image du canvas telle qu'elle est affichée (src/editor/view.js, src/render/coords.js)
+const screenPt = (e) => view.clientToScreen(e.clientX, e.clientY);
 function draftRect(dr) {
   const x = Math.min(dr.x0, dr.x1), y = Math.min(dr.y0, dr.y1);
   return { x, y, w: Math.abs(dr.x1 - dr.x0), h: Math.abs(dr.y1 - dr.y0) };
@@ -275,32 +281,31 @@ canvas.addEventListener("pointerdown", (e) => {
   if (tool === "select") {
     if (selection && isResizable(d, selection)) {
       const r = rectOf(d, selection), h = view.handleAt(r, s.x, s.y);
-      if (h) { drag = { type: "resize", ref: selection, handle: h, orig: r, base: d }; return; }
+      if (h) { drag = { type: "resize", ref: selection, handle: h, orig: r, base: d, start: w, s0: s, moved: false }; return; }
     }
     const hit = hitTest(d, w.x, w.y, tol);
     selection = hit;
-    if (hit && isEditable(d, hit)) { const r = rectOf(d, hit); drag = { type: "move", ref: hit, start: w, orig: { x: r.x, y: r.y }, base: d }; }
+    if (hit && isEditable(d, hit)) { const r = rectOf(d, hit); drag = { type: "move", ref: hit, start: w, s0: s, moved: false, orig: { x: r.x, y: r.y }, base: d }; }
     else if (hit) say("Élément non modifiable pour l'instant : conservé tel quel.", "warn");
     refresh();
     return;
   }
-  if (tool === "block" || tool === "spikes" || tool === "door") { drag = { type: "draw", kind: tool, x0: snap(w.x), y0: snap(w.y), x1: snap(w.x), y1: snap(w.y) }; requestDraw(); return; }
-  if (tool === "plate") { const p = placeOnGrid(PLATE_SIZE, w.x, w.y, step()); run(() => addPlate(d, p.x, p.y)); return; }
-  if (tool === "entry") { const p = placeOnGrid(ROBOT_SIZE, w.x, w.y, step()); run(() => setEntry(d, p.x, p.y)); return; }
-  if (tool === "exit") { const p = placeOnGrid(EXIT_SIZE, w.x, w.y, step()); run(() => setExit(d, p.x, p.y)); return; }
-  if (tool === "station") { const p = placeOnGrid(ROBOT_SIZE, w.x, w.y, step()); run(() => addStation(d, p.x, p.y)); return; }
-  if (tool === "squad") { const p = placeOnGrid(ROBOT_SIZE, w.x, w.y, step()); run(() => addSquad(d, p.x, p.y)); return; }
-  if (tool === "checkpoint") { const p = placeOnGrid(CHECKPOINT_SIZE, w.x, w.y, step()); run(() => addCheckpoint(d, p.x, p.y)); return; }
+  if (DRAW_TOOLS.has(tool)) { drag = { type: "draw", kind: tool, x0: snap(w.x), y0: snap(w.y), x1: snap(w.x), y1: snap(w.y) }; requestDraw(); return; }
+  if (CLICK_TOOLS.has(tool)) { run(() => applyClickTool(d, tool, w, step(), surfaceReach(view.cam.zoom))); return; }   // (outils à pose par clic : src/editor/core/tools.js)
   if (tool === "link") linkClick(hitTest(d, w.x, w.y, tol));
 });
 canvas.addEventListener("pointermove", (e) => {
   const s = screenPt(e), w = view.toWorld(s.x, s.y);
   cursor = w;
   if (drag && drag.type === "pan") { view.panBy(s.x - drag.sx, s.y - drag.sy); drag.sx = s.x; drag.sy = s.y; }
+  else if (drag && (drag.type === "move" || drag.type === "resize") && !drag.moved && !isDrag(drag.s0, s)) { /* encore un clic : rien ne bouge */ }
   else if (drag && drag.type === "move") {
-    try { const p = snapPosition(drag.base, drag.ref, drag.orig.x + w.x - drag.start.x, drag.orig.y + w.y - drag.start.y, step()); preview = moveTo(drag.base, drag.ref, p.x, p.y); } catch (_) { preview = null; }
+    drag.moved = true;
+    // bouton, inverseur, station : collés au sol ou au plafond
+    try { preview = moveSnapped(drag.base, drag.ref, drag.orig.x + w.x - drag.start.x, drag.orig.y + w.y - drag.start.y, step(), surfaceReach(view.cam.zoom)); } catch (_) { preview = null; }
   } else if (drag && drag.type === "resize") {
-    try { preview = resizeTo(drag.base, drag.ref, resizeRect(drag.orig, drag.handle, snap(w.x), snap(w.y), Math.max(step(), FREE_STEP))); } catch (_) { preview = null; }
+    drag.moved = true;
+    try { preview = resizeTo(drag.base, drag.ref, dragHandle(drag.orig, drag.handle, drag.start, w, step(), Math.max(step(), FREE_STEP))); } catch (_) { preview = null; }
   } else if (drag && drag.type === "draw") { drag.x1 = snap(w.x); drag.y1 = snap(w.y); }
   showCoords();
   requestDraw();
@@ -313,9 +318,8 @@ function endDrag() {
     if (next && next !== dr.base) commit(next);
     else refresh();
   } else if (dr.type === "draw") {
-    let r = draftRect(dr);
-    if (r.w === 0 || r.h === 0) r = { x: dr.x0, y: dr.y0, ...DEFAULT_SIZE[dr.kind] };     // clic seul : taille par défaut
-    run(() => addRect(history.doc, dr.kind, r));
+    const r = draftRect(dr);                                             // clic seul : taille par défaut (vue fixe : un écran entier)
+    if (run(() => applyDrawTool(history.doc, dr.kind, r, step(), surfaceReach(view.cam.zoom))) && dr.kind === "view") say("Vue fixe posée (bas collé à 720). Panneau de droite pour la retirer.", "good");
   } else requestDraw();
 }
 canvas.addEventListener("pointerup", endDrag);
@@ -330,14 +334,14 @@ canvas.addEventListener("wheel", (e) => {
 
 function linkClick(hit) {
   const d = history.doc;
-  const ok = (r) => r && (r.kind === "plate" || r.kind === "trap");
-  if (!ok(hit)) { linkFrom = null; say("Cliquez un bouton, puis une porte (ou l'inverse).", "warn"); refresh(); return; }
+  const ok = (r) => r && (r.kind === "plate" || r.kind === "trap" || r.kind === "trigger");
+  if (!ok(hit)) { linkFrom = null; say("Cliquez un bouton ou un déclencheur, puis un piège (ou l'inverse).", "warn"); refresh(); return; }
   if (!linkFrom || sameRef(linkFrom, hit)) { linkFrom = sameRef(linkFrom, hit) ? null : hit; selection = hit; say(linkFrom ? "Maintenant, cliquez l'autre élément du lien (Échap : annuler)." : TOOL_HINTS.link); refresh(); return; }
-  const plate = linkFrom.kind === "plate" ? linkFrom : hit.kind === "plate" ? hit : null;
-  const trap = linkFrom.kind === "trap" ? linkFrom : hit.kind === "trap" ? hit : null;
+  const plate = [linkFrom, hit].find((r) => r.kind === "plate" || r.kind === "trigger") || null;
+  const trap = [linkFrom, hit].find((r) => r.kind === "trap") || null;
   linkFrom = null;
-  if (!plate || !trap) { say("Un lien relie un bouton à un piège (porte, pointes…).", "warn"); refresh(); return; }
-  const r = run(() => toggleLink(d, plate.id, trap.id));
+  if (!plate || !trap) { say("Un lien relie un bouton ou un déclencheur à un piège (porte, pointes…).", "warn"); refresh(); return; }
+  const r = run(() => (plate.kind === "trigger" ? toggleTriggerLink(d, plate.id, trap.id) : toggleLink(d, plate.id, trap.id)));
   if (r) say(r.linked ? `Lien ajouté : badge ${linkBadges(history.doc).traps[trap.id]} sur le bouton et le piège.` : "Lien retiré.", "good");
 }
 
@@ -388,7 +392,7 @@ function startPlay(mode) {
   $("play").hidden = false; $("play-panel").hidden = true;
   $("play-hint").textContent = mode === "replay"
     ? "Rejeu de la solution déclarée (aucune touche). R : recommencer · Échap : retour à l'édition"
-    : "Essai : touches du jeu (← → ou Q D, saut Espace / ↑ / Z, ⏻ X)" + (level.stations ? " · clic sur une station = imprimer (F G H J aussi)" : "") + (level.stations || level.squad ? " · robots : boutons ou 1 à 4, SWAP E" : "") + ". R : recommencer · Échap : retour à l'édition";
+    : "Essai : touches du jeu (← → ou Q D, saut Espace / ↑ / Z, ⏻ X)" + (level.stations ? " · clic sur une station = imprimer (F G H J aussi)" : "") + (level.stations || level.squad ? " · robots : boutons ou 1 à 4, SWAP E" : "") + " · vue : molette, glisser, Z = zoom, C = recentrer. R : recommencer · Échap : retour à l'édition";
   const st = $("stage");
   player.fitInto(st.clientWidth, st.clientHeight - 30);
   player.start(d, level, mode);
@@ -552,15 +556,44 @@ function download(c) {
   say(`Fichier « ${d.id}.json » téléchargé. État : ${c.state}. ${c.warning}`, kindOf(c.state));
 }
 
+/** FILE SYSTEM ACCESS (étape 5, page construite) : écrit `<id>.json` dans le dossier choisi ; remplacement confirmé. */
+async function saveToDir(c) {
+  const d = history.doc, name = `${d.id}.json`;
+  let exists = true;
+  try { await dirHandle.getFileHandle(name); } catch (_) { exists = false; }
+  if (exists && !window.confirm(`Remplacer « ${name} » dans le dossier « ${dirHandle.name} » ?`)) { say("Rien n'a été remplacé.", "warn"); return; }
+  try {
+    if ((await dirHandle.queryPermission({ mode: "readwrite" })) !== "granted" && (await dirHandle.requestPermission({ mode: "readwrite" })) !== "granted") throw new Error("permission refusée");
+    const w = await (await dirHandle.getFileHandle(name, { create: true })).createWritable();
+    await w.write(formatLevel(d)); await w.close();
+  } catch (e) { say(`Écriture dans « ${dirHandle.name} » impossible (${e.message}) : rien n'a été écrit. Choisissez un autre dossier ou téléchargez.`, "bad"); return; }
+  savedText = formatLevel(d); saveDraft(); refresh();
+  say(`Enregistré dans « ${dirHandle.name}/${name} ». État : ${c.state}. ${c.warning}`, kindOf(c.state));
+}
+
 async function save() {
   const c = prepareExport();
   if (!c) return;
-  if (relay) await saveToPerso(c); else download(c);
+  if (relay) await saveToPerso(c); else if (dirHandle) await saveToDir(c); else download(c);
+}
+
+/** VOIR SUR TÉLÉPHONE (étape 5, serveur de dev) : enregistre, puis affiche en grand l'adresse ?essai= du niveau. */
+async function showOnPhone() {
+  const c = prepareExport();
+  if (!c) return;
+  if (!(source.kind === "perso" && source.id === history.doc.id && !dirty())) await saveToPerso(c);   // déjà enregistré tel quel : pas de nouvelle écriture
+  if (source.kind !== "perso" || source.id !== history.doc.id) return;    // pas enregistré : rien à montrer
+  let ips = [];
+  try { ips = await relay.lanAddresses(); } catch (e) { say(e.message, "bad"); return; }
+  const port = location.port ? ":" + location.port : "";
+  $("phone-url").textContent = ips.length ? ips.map((ip) => `http://${ip}${port}/?essai=${history.doc.id}`).join("\n") : "Aucune adresse réseau trouvée : ce PC est-il relié au Wi-Fi ?";
+  $("dlg-phone").showModal();
 }
 
 async function copyText() {
   const c = prepareExport();
   if (!c) return;
+  if (c.warning && !window.confirm(`${c.warning}\nExporter quand même ?`)) { say("Export annulé.", "warn"); return; }   // AVERTIR sans refuser (§9, choix 4)
   const text = formatLevel(history.doc);
   try {
     await navigator.clipboard.writeText(text);
@@ -587,9 +620,18 @@ async function start() {
     mode.classList.add("off");
     relay = null;
   } else {
-    mode.textContent = "Page sans serveur : « Enregistrer » télécharge le fichier. L'écriture dans levels/perso/ demande « npm run editor ».";
+    mode.textContent = "Page sans serveur : « Enregistrer » télécharge le fichier" + (window.showDirectoryPicker ? ", ou l'écrit dans un dossier choisi (Chrome / Edge)." : ".") + " L'écriture dans levels/perso/ demande « npm run editor ».";
     mode.classList.add("off");
   }
+  if (!relay && window.showDirectoryPicker) {                              // FILE SYSTEM ACCESS : en option, sur la page construite
+    $("btn-dir").hidden = false;
+    $("btn-dir").addEventListener("click", async () => {
+      try { dirHandle = await window.showDirectoryPicker({ mode: "readwrite" }); } catch (_) { return; }   // fenêtre fermée : rien ne change
+      $("btn-save").textContent = `Enregistrer dans « ${dirHandle.name} » (Ctrl+S)`;
+      say(`Dossier choisi : « ${dirHandle.name} ». « Enregistrer » y écrira <id>.json (remplacement toujours confirmé).`, "good");
+    });
+  }
+  if (relay) { $("btn-phone").hidden = false; $("btn-phone").addEventListener("click", showOnPhone); }
   const stored = loadStored();
   history = createHistory(emptyLevel(newLevelId("Nouveau niveau", [])));
   view.resize();
@@ -632,6 +674,15 @@ async function start() {
   $("btn-grid").addEventListener("click", () => { prefs.gridOn = !prefs.gridOn; saveDraft(); refresh(); showCoords(); });
   $("btn-links").addEventListener("click", () => { prefs.showAllLinks = !prefs.showAllLinks; saveDraft(); refresh(); });
   $("grid-step").addEventListener("change", (e) => { const v = Number(e.target.value); if (GRID_STEPS.includes(v)) { prefs.grid = v; saveDraft(); refresh(); showCoords(); } });
+  // la ZONE change de taille sans la fenêtre (bandeau des contrôles, panneaux) : on redessine (le dessin remesure la zone)
+  if (typeof ResizeObserver === "function") new ResizeObserver(() => requestDraw()).observe(canvas);
+  // mise à l'échelle de Windows ou zoom du navigateur : devicePixelRatio change (parfois sans « resize », écran déplacé)
+  const watchDpr = () => {
+    if (!window.matchMedia) return;
+    const mq = window.matchMedia(`(resolution: ${window.devicePixelRatio || 1}dppx)`);
+    mq.addEventListener("change", () => { requestDraw(); watchDpr(); }, { once: true });
+  };
+  watchDpr();
   window.addEventListener("resize", () => {
     view.resize(); requestDraw();
     if (player.running) { const st = $("stage"); player.fitInto(st.clientWidth, st.clientHeight - 30); }

@@ -140,10 +140,39 @@ export function ropePath(level, A, P) {
  */
 export function anchorOf(state, level, body) {
   if (!level.tether || !state.stations) return null;
-  const i = body.tie !== undefined ? body.tie : state.stations.findIndex((s) => s.robot === body.id);   // carcasse retenue : sa station
-  if (i < 0) return null;
+  const i = stationIndexOf(state, body);
+  if (i < 0 || stationTether(level, i) === null) return null;            // FIL PAR STATION : station sans fil = corps libre
   const sp = level.stations[i].spawn;
   return { x: sp.x + ROBOT_W / 2, y: sp.y + ROBOT_H / 2 };
+}
+
+/**
+ * FIL PAR STATION (docs/ETUDE-FIL-PAR-STATION.md) : longueur du fil de la station n°i (1/16 px), null : station SANS fil.
+ * Le champ `tether` de la station (rangé par le chargeur) déroge à la longueur du niveau ; absent : celle du niveau.
+ * @param {Object} level
+ * @param {number} i
+ * @returns {number|null}
+ */
+export function stationTether(level, i) {
+  if (!level.tether) return null;
+  const s = level.stations[i];
+  return s && s.tether !== undefined ? s.tether : level.tether.length;
+}
+
+/** Station d'un corps : celle de son robot vivant, ou `tie` d'une carcasse retenue (-1 : aucune). */
+const stationIndexOf = (state, body) => (body.tie !== undefined ? body.tie : state.stations ? state.stations.findIndex((s) => s.robot === body.id) : -1);
+
+/**
+ * Longueur du fil d'un corps (1/16 px), null : corps libre (pas de station, ou station sans fil).
+ * @param {Object} state
+ * @param {Object} level
+ * @param {Object} body
+ * @returns {number|null}
+ */
+export function tetherLength(state, level, body) {
+  if (!level.tether || !state.stations) return null;
+  const i = stationIndexOf(state, body);
+  return i < 0 ? null : stationTether(level, i);
 }
 
 /** Centre du corps placé en (x, y). */
@@ -228,7 +257,7 @@ const tethered = (state) => (state.robot ? [state.robot] : []).concat(state.othe
 export function tieCarcass(state, level, robot, carcass) {
   if (!level || !level.tether || !state.stations) return;
   const i = state.stations.findIndex((s) => s.robot === robot.id);
-  if (i < 0) return;
+  if (i < 0 || stationTether(level, i) === null) return;               // station sans fil : carcasse libre, sans fil gris
   carcass.tie = i;
   if (robot.wrap) carcass.wrap = robot.wrap.map((w) => w.slice());
   if (robot.hung) carcass.hung = true;
@@ -358,7 +387,7 @@ export function tetherDx(state, level, b, dx, walk) {
   if (!dx || !level.tether) return dx;
   const A = anchorOf(state, level, b);
   if (!A) return dx;
-  const Lmax = level.tether.length, L0 = lenAt(state, level, A, b, b.x, b.y);
+  const Lmax = tetherLength(state, level, b), L0 = lenAt(state, level, A, b, b.x, b.y);
   let d = dx;
   if (lenAt(state, level, A, b, b.x + d, b.y) <= L0) return d;             // raccourcit ou garde : toujours permis
   if (walk && L0 * 100 >= Lmax * TETHER_SLOW_PCT) {
@@ -384,7 +413,7 @@ export function tetherDy(state, level, b, dy) {
   if (!dy || !level.tether) return dy;
   const A = anchorOf(state, level, b);
   if (!A) return dy;
-  const Lmax = level.tether.length;
+  const Lmax = tetherLength(state, level, b);
   if (lenAt(state, level, A, b, b.x, b.y + dy) <= Math.max(Lmax, lenAt(state, level, A, b, b.x, b.y))) return dy;
   return furthest(state, level, A, b, dy, false, Lmax);
 }
@@ -399,13 +428,13 @@ export function tetherDy(state, level, b, dy) {
  * @returns {{x0:number, y0:number, step:number, cols:number, rows:number, reach:Uint8Array}}
  */
 export function reachMap(level, stationIndex, area, step = 16) {
-  const sp = level.stations[stationIndex].spawn, A = { x: sp.x + ROBOT_W / 2, y: sp.y + ROBOT_H / 2 };
+  const sp = level.stations[stationIndex].spawn, A = { x: sp.x + ROBOT_W / 2, y: sp.y + ROBOT_H / 2 }, L = stationTether(level, stationIndex);
   const cols = Math.floor(area.w / step), rows = Math.floor(area.h / step), reach = new Uint8Array(cols * rows);
   const S = 16;                                           // 1/16 px
   for (let j = 0; j < rows; j++) for (let i = 0; i < cols; i++) {
     const P = { x: (area.x + i * step + step / 2) * S, y: (area.y + j * step + step / 2) * S };
     if (inside(level.tether.rects, P.x, P.y)) continue;
-    if (ropePath(level, A, P).len <= level.tether.length) reach[j * cols + i] = 1;
+    if (L !== null && ropePath(level, A, P).len <= L) reach[j * cols + i] = 1;
   }
   return { x0: area.x, y0: area.y, step, cols, rows, reach };
 }

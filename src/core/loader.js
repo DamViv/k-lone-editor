@@ -65,6 +65,20 @@ function exitOf(e, rect, fail) {
   return r;
 }
 
+/**
+ * DÉMARRAGE SANS ROBOT (21/12/2026) : un niveau à stations peut-il commencer ? Oui s'il a un robot pré-imprimé ; sinon il faut
+ * au moins une station NON verrouillée qui propose un corps EN STOCK (réserve > 0 et plafond absent ou > 0). Partagée avec
+ * l'éditeur (rules.js). Champs bruts du fichier (pre, unlock, bodies ; budget { total, per }).
+ * @param {Object[]} stations
+ * @param {{total:number, per?:Object}} budget
+ * @returns {boolean}
+ */
+export function stationsCanStart(stations, budget) {
+  if (stations.some((s) => s.pre !== undefined && s.pre !== null)) return true;
+  const per = budget && budget.per, inStock = (k) => !!budget && budget.total > 0 && (!per || per[k] === undefined || per[k] > 0);
+  return stations.some((s) => s.unlock === undefined && Array.isArray(s.bodies) && s.bodies.some(inStock));
+}
+
 export function buildLevel(json, opts = {}) {
   const id = json && json.id;
   const fail = (msg) => { throw new Error(`Niveau "${id}" invalide : ${msg}`); };
@@ -97,11 +111,14 @@ export function buildLevel(json, opts = {}) {
       for (const k of s.bodies) if (!CHASSIS[k]) fail(`station "${s.id}" : châssis inconnu "${k}" (${Object.keys(CHASSIS).join("|")})`);
       if (new Set(s.bodies).size !== s.bodies.length) fail(`station "${s.id}" : corps en double dans bodies`);
       if (s.pre !== undefined && !s.bodies.includes(s.pre)) fail(`station "${s.id}" : le robot pré-imprimé "${s.pre}" n'est pas dans bodies`);
+      // FIL PAR STATION : null (pas de fil) ou une longueur en px ; absent : la longueur du `tether` du niveau (ou pas de fil)
+      if (s.tether !== undefined && s.tether !== null && (!Number.isInteger(s.tether) || s.tether < TETHER_MIN_PX || s.tether > TETHER_MAX_PX)) fail(`station "${s.id}" : tether doit être null (pas de fil) ou un entier de ${TETHER_MIN_PX} à ${TETHER_MAX_PX} (px)`);
     });
-    if (!stIn.some((s) => s.pre !== undefined)) fail("stations : au moins une station doit avoir un robot pré-imprimé (pre)");
+    // DÉMARRAGE SANS ROBOT (21/12/2026) : aucun pré-imprimé est permis ; la partie démarre figée (WAITING). Vérifié plus bas
+    // avec la réserve : au moins une impression doit être possible au départ.
   } else if (!json.entry) fail("entry manquant");
   // Point d'apparition : la station du PREMIER robot pré-imprimé (niveaux à stations), sinon l'entrée (ou son checkpoint).
-  const entry = stIn !== undefined ? stIn.find((s) => s.pre !== undefined) : json.entry.checkpoint || json.entry;
+  const entry = stIn !== undefined ? stIn.find((s) => s.pre !== undefined) || stIn[0] : json.entry.checkpoint || json.entry;   // sans pré-imprimé : la 1re station
   const spawn = { x: px(num(entry.x, "entry.x")), y: px(num(entry.y, "entry.y")) };
   const spawnCenter = { x: spawn.x + ROBOT_W / 2, y: spawn.y + ROBOT_H / 2 };
 
@@ -151,7 +168,7 @@ export function buildLevel(json, opts = {}) {
   const roster = stIn !== undefined ? [...new Set(stIn.flatMap((s) => s.bodies))] : json.roster || (team ? [...new Set(team.bodies)] : ["RUNNER"]);
   if (!Array.isArray(roster) || roster.length === 0) fail("roster doit être une liste non vide");
   for (const k of roster) if (!CHASSIS[k]) fail(`roster : châssis inconnu "${k}" (${Object.keys(CHASSIS).join("|")})`);
-  const startChassis = stIn !== undefined ? entry.pre : team ? team.bodies[0] : json.startChassis || roster[0];
+  const startChassis = stIn !== undefined ? entry.pre || roster[0] : team ? team.bodies[0] : json.startChassis || roster[0];
   if (!roster.includes(startChassis)) fail(`startChassis "${startChassis}" absent du roster`);
   const maxCarcasses = json.maxCarcasses === undefined ? MAX_CARCASSES : num(json.maxCarcasses, "maxCarcasses");
   if (!Number.isInteger(maxCarcasses) || maxCarcasses < 1 || maxCarcasses > 12) fail("maxCarcasses doit être un entier entre 1 et 12");
@@ -165,6 +182,7 @@ export function buildLevel(json, opts = {}) {
   const traps = trapsIn.map((t, i) => {
     if (!TRAP_TYPES.includes(t.type)) fail(`piège "${t.id}" : type inconnu (${TRAP_TYPES.join("|")})`);
     const params = { ...(t.params || {}) };
+    if (params.scope !== undefined && t.type !== "INVERTER") fail(`piège "${t.id}" : scope n'existe que pour un INVERTER`);
     if (t.type === "CRUMBLE" && params.delayTicks === undefined) params.delayTicks = 12;
     if (t.type === "LASER") {
       if (params.warnTicks === undefined) params.warnTicks = 20;     // bleu clignotant avant de virer au rouge
@@ -229,6 +247,7 @@ export function buildLevel(json, opts = {}) {
       const r = t.rect, cx = r.x + r.w / 2, up = t.params.dir === "UP";
       // PASTILLE POSÉE (20/12/2026, TOTAL et LOCAL) : elle repose sur un bloc solide sous son centre (sol pour UP, plafond pour
       // DOWN), à INVERTER_REST_TOL près ; une pastille flottante est refusée (un robot PORTÉ pourrait la toucher)
+      if (t.params.scope !== undefined && t.params.scope !== "TOTAL" && t.params.scope !== "LOCAL") fail(`inverseur "${t.id}" : scope inconnu "${t.params.scope}" (TOTAL : tout le niveau se retourne ; LOCAL : seuls le robot et ce qu'il porte)`);
       const rests = padRests(terrain, r, up);
       if (!rests) fail(up
         ? `inverseur "${t.id}" (x ${r.x / 16}, y ${r.y / 16}) : la pastille flotte. Pose-la SUR un bloc (bas de la pastille à y ${(r.y + r.h) / 16} contre le dessus d'un bloc, à 2 px près, sous son centre x ${cx / 16}) ou ajoute un bloc dessous.`
@@ -240,7 +259,7 @@ export function buildLevel(json, opts = {}) {
         if (t.params.dir === "DOWN" && tr.y >= r.y + r.h - px(2) && (surfaceY === null || tr.y < surfaceY)) surfaceY = tr.y;                     // la 1re surface EN DESSOUS
       }
       if (surfaceY === null) fail(`inverseur "${t.id}" : aucune surface en face de sa colonne`);
-      t.gate = { kind: "INVERTER", dir: t.params.dir, surfaceY, gravity: t.params.dir === "UP" ? -1 : 1 };
+      t.gate = { kind: "INVERTER", dir: t.params.dir, surfaceY, gravity: t.params.dir === "UP" ? -1 : 1, ...(t.params.scope === "LOCAL" ? { scope: "LOCAL" } : {}) };
       hasGates = true;
     }
   });
@@ -331,7 +350,7 @@ export function buildLevel(json, opts = {}) {
       if (unlock < 0) fail(`station "${s.id}" : le point de contrôle "${s.unlock}" n'existe pas`);
       if (s.pre !== undefined) fail(`station "${s.id}" : un robot pré-imprimé ne peut pas être sur une station verrouillée`);
     }
-    return { id: s.id, spawn: { x: px(s.x), y: px(s.y) }, bodies: s.bodies.slice(), pre: s.pre === undefined ? null : s.pre, unlock };
+    return { id: s.id, spawn: { x: px(s.x), y: px(s.y) }, bodies: s.bodies.slice(), pre: s.pre === undefined ? null : s.pre, unlock, ...(s.tether !== undefined ? { tether: s.tether === null ? null : px(s.tether) } : {}) };
   });
   let budget = null;
   if (stations) {
@@ -349,6 +368,9 @@ export function buildLevel(json, opts = {}) {
       }
     }
     budget = per ? { total: b.total, per } : { total: b.total };
+    if (!stationsCanStart(stIn, b)) {
+      fail("stations : aucun robot pré-imprimé et aucune impression possible au départ (réserve à 0, plafonds à 0 ou stations toutes verrouillées) : le niveau ne pourrait jamais commencer");
+    }
   } else if (json.budget !== undefined) fail("budget n'a de sens qu'avec stations");
   const printers = stations ? stations.map((s, i) => ({ id: s.id, spawn: { x: s.spawn.x, y: s.spawn.y }, gravity: gravityOf(stIn[i].gravity, `station "${s.id}"`) })) : [{ id: "start", spawn: { x: spawn.x, y: spawn.y }, gravity: gravityOf(json.entry.gravity, "entry") }, ...checkpoints.map((c, k) => ({ id: c.id, spawn: { x: c.spawn.x, y: c.spawn.y }, gravity: gravityOf((json.checkpoints || [])[k] && (json.checkpoints || [])[k].gravity, `checkpoint "${c.id}"`) }))];
   if (printers.length > 5) fail("trop d'imprimantes : le départ + 4 checkpoints au maximum");
@@ -403,27 +425,47 @@ export function buildLevel(json, opts = {}) {
     loops = { maxTicks: n };
   }
   // --- tether (facultatif) : FIL entre chaque robot et sa station. V1 : stations seulement, sans boucles ni gravité changeante.
-  let tether = null;
+  // FIL PAR STATION (21/12/2026) : `tether` du niveau = longueur par défaut ; une station y déroge (longueur ou null). Les refus
+  // (boucles, portails, gravité programmée) valent dès qu'UNE station a un fil.
+  let tether = null, n = null;
   if (json.tether !== undefined) {
     if (!json.tether || typeof json.tether !== "object" || Array.isArray(json.tether)) fail("tether doit être un objet { length }");
-    const n = num(json.tether.length, "tether.length");
+    n = num(json.tether.length, "tether.length");
     if (!Number.isInteger(n) || n < TETHER_MIN_PX || n > TETHER_MAX_PX) fail(`tether.length doit être un entier de ${TETHER_MIN_PX} à ${TETHER_MAX_PX} (px)`);
     if (!stations) fail("tether : il faut des stations (le fil part de la station du robot)");
+  }
+  const anyRope = !!stations && stations.some((s) => (s.tether !== undefined ? s.tether !== null : n !== null));
+  if (json.tether !== undefined && !anyRope) fail("tether : aucune station n'a de fil (toutes à null) : retirez tether");
+  if (anyRope) {
     if (loops) fail("tether : boucles non prises en charge avec le fil (V1)");
     if (hasPortals) fail("tether : portails refusés avec le fil (un portail couperait le fil)");
     // inverseurs et GRAVITY_FLIP permis (G3) : un corps retenu est libéré puis rattrapé par son fil ; gravityEvents reste réservé
     if (Array.isArray(json.gravityEvents) && json.gravityEvents.length) fail("tether : gravityEvents (gravité programmée, réservé) non pris en charge avec le fil");
-    tether = buildTether(terrain.filter((r) => !r.ghost), px(n));   // décor fixe SOLIDE (un bloc traversable ne retient pas le fil) : UNE fois
+    tether = buildTether(terrain.filter((r) => !r.ghost), n === null ? null : px(n));   // décor fixe SOLIDE (un bloc traversable ne retient pas le fil) : UNE fois
   }
   if (squad) {
   }
   // GRAVITÉ (19/12/2026) : plusieurs robots = UN seul sens de gravité pour tout le niveau ; toutes les imprimantes
   // (stations, ou départ et points de contrôle) doivent donc avoir la même (docs/ETUDE-GRAVITE-PORTAILS.md §9).
-  if ((squad || stations) && printers.some((p) => p.gravity !== printers[0].gravity)) fail("plusieurs robots : toutes les imprimantes (stations, départ, points de contrôle) doivent avoir la même gravité (un seul sens par niveau)");
+  // GRAVITÉ PAR STATION (21/12/2026) : un niveau à STATIONS peut mêler stations au sol et au plafond (chaque robot imprimé prend le
+  // sens de sa station, champ inv, sense.js) ; robots en veille (squad) : toujours un seul sens. Refusé avec le fil et les boucles
+  // (balancement et rejeu par corps non faits).
+  if (squad && printers.some((p) => p.gravity !== printers[0].gravity)) fail("robots en veille : toutes les imprimantes (départ, points de contrôle) doivent avoir la même gravité (un seul sens par niveau)");
+  const mixed = !!stations && printers.some((p) => p.gravity !== printers[0].gravity);
+  if (mixed && tether) fail("stations au sol et au plafond : pas encore avec le fil (tether) ; donnez la même gravité à toutes les stations ou retirez le fil");
+  if (mixed && loops) fail("stations au sol et au plafond : pas encore avec les boucles (loops) ; donnez la même gravité à toutes les stations ou retirez les boucles");
+  // INVERSEUR LOCAL (21/12/2026) : il faut plusieurs robots ; pas encore avec le fil ni les boucles
+  const local = traps.find((t) => t.gate && t.gate.scope === "LOCAL");
+  if (local && !squad && !stations) fail(`inverseur "${local.id}" : scope LOCAL demande plusieurs robots (squad ou stations) ; avec un seul robot, utilisez un inverseur TOTAL`);
+  if (local && tether) fail(`inverseur "${local.id}" : scope LOCAL pas encore avec le fil (tether)`);
+  if (local && loops) fail(`inverseur "${local.id}" : scope LOCAL pas encore avec les boucles (loops)`);
+  // sens de référence : celui du premier robot (station du 1er pré-imprimé, sinon la 1re station) ; un robot d'une station de
+  // l'autre sens naît opposé au niveau (stationDir)
+  const gravityBase = stations ? printers[Math.max(0, stations.findIndex((s) => s.pre !== null))].gravity : 1;
 
   return {
     id, version: json.version || 1, seed: json.seed === undefined ? 1 : json.seed,
-    roster: roster.slice(), startChassis, maxCarcasses, ...(team ? { team } : {}), ...(view ? { view } : {}), ...(squad ? { squad } : {}), ...(stations ? { stations, budget } : {}), ...(loops ? { loops } : {}), ...(tether ? { tether } : {}),
+    roster: roster.slice(), startChassis, maxCarcasses, gravityBase, ...(team ? { team } : {}), ...(view ? { view } : {}), ...(squad ? { squad } : {}), ...(stations ? { stations, budget } : {}), ...(loops ? { loops } : {}), ...(tether ? { tether } : {}),
     width: px(width), spawn, exit: exitOf(json.exit, rect, fail),
     terrain, traps, hasGates, triggers, plates, checkpoints, printers, purgeZones, cleaners,
     meta: {

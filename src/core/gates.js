@@ -9,6 +9,7 @@
 // Pendant le transit (TRANSIT_TICKS) le robot est INVULNÉRABLE et n'obéit plus aux entrées. Un verrou (gateLock) empêche de
 // repartir aussitôt dans l'appareil d'arrivée : il faut d'abord quitter sa pastille. Tout est déterministe (pas de hasard).
 
+import { dirOf } from "./sense.js";
 import { rectsOverlap, collectTerrain } from "./physics.js";
 import { startDissolve, destroyCarcass } from "./carcasses.js";
 import { ridersOn, riderTower } from "./load.js";
@@ -104,7 +105,7 @@ export function frozenInTransit(state, b) { const r = transitRiders(state); retu
 const bodyById = (state, id) => state.others.find((o) => o.id === id) || state.carcasses.find((c) => c.id === id);
 /** Pile du robot (sans les robots rejoués, sur rail, ni ce qu'ils portent), du plus PROCHE de lui au plus loin. */
 function pileOf(state, robot) {
-  const out = [], g = state.gravityDir;
+  const out = [], g = dirOf(state, robot);
   const walk = (b) => { for (const r of ridersOn(state, b)) if (!r.loop && !out.includes(r)) { out.push(r); walk(r); } };
   walk(robot);
   return out.sort((a, b) => (g > 0 ? b.y + b.h - (a.y + a.h) : a.y - b.y) || a.id - b.id);   // pieds (ou tête à l'envers) les plus proches d'abord
@@ -185,9 +186,9 @@ function tryRobot(state, level, events) {
     if (g.kind === "PORTAL") {
       to = g.to;
       if (!state.traps[to].active || level.traps[to].ghost) continue;      // l'arrivée est éteinte (ou traversable) : le portail ne s'ouvre pas
-      arr = portalArrival(level.traps[to], robot.w, robot.h); newGravity = state.gravityDir;
+      arr = portalArrival(level.traps[to], robot.w, robot.h); newGravity = dirOf(state, robot);
     } else {
-      if (state.gravityDir === g.gravity) continue;                   // déjà dans le bon sens : rien à inverser
+      if (dirOf(state, robot) === g.gravity) continue;                // déjà dans le bon sens (le SIEN, sens par corps) : rien à inverser
       arr = inverterArrival(def, robot.w, robot.h); newGravity = g.gravity;
     }
     // PLUSIEURS ROBOTS, inverseur : la pile monte en bloc (option A) ; place du robot vérifiée sans compter ses passagers gardés
@@ -203,7 +204,7 @@ function tryRobot(state, level, events) {
       continue;
     }
     const duration = g.kind === "PORTAL" ? PORTAL_TRANSIT_TICKS : TRANSIT_TICKS;
-    state.transit = { kind: g.kind, from: i, to, start: state.tick, end: state.tick + duration, fx: robot.x, fy: robot.y, cx: centerX(def.rect) - robot.w / 2, tx: arr.x, ty: arr.y, gravity: newGravity };
+    state.transit = { kind: g.kind, from: i, to, start: state.tick, end: state.tick + duration, fx: robot.x, fy: robot.y, cx: centerX(def.rect) - robot.w / 2, tx: arr.x, ty: arr.y, gravity: newGravity, ...(g.scope === "LOCAL" ? { local: true } : {}) };
     if (plan) {
       // inverseur : la pile garde sa forme (dy1 = dy0) ; les corps laissés deviennent carcasses à l'entrée (ou disparaissent)
       dropAtEntry(state, level, [...plan.dropped], events);
@@ -271,11 +272,14 @@ function advanceTransit(state, level, events) {
   const skip = new Set(riders.map((r) => r[0]));
   const passed = riders.length ? freeExcept(state, level, arrival, skip) : isFree(state, level, arrival);
   if (passed) {
-    const flipped = state.gravityDir !== tr.gravity;
-    robot.x = tr.tx; robot.y = tr.ty; state.gravityDir = tr.gravity;
+    const flipped = dirOf(state, robot) !== tr.gravity;
+    robot.x = tr.tx; robot.y = tr.ty;
+    // INVERSEUR TOTAL : le NIVEAU se retourne (chaque corps garde son écart, sense.js) ; LOCAL : seuls le robot et sa pile se retournent
+    if (flipped && !tr.local) state.gravityDir = -state.gravityDir;
     events.push({ type: "gateExit", tick: state.tick, kind: tr.kind, x: robot.x, y: robot.y, w: robot.w, h: robot.h, gravity: tr.gravity });
-    if (flipped) afterGravityChange(state, events);                 // plusieurs robots : tout le niveau se retourne (invert.js)
-    if (riders.length) settlePile(state, level, robot, riders, tr.tx, tr.ty, tr.fx, tr.fy, events);   // place prise pendant le passage : il reste au départ
+    if (flipped && !tr.local) afterGravityChange(state, events);    // plusieurs robots : tout le niveau se retourne (invert.js)
+    const kept = riders.length ? settlePile(state, level, robot, riders, tr.tx, tr.ty, tr.fx, tr.fy, events) : [];   // place prise pendant le passage : il reste au départ
+    if (flipped && tr.local) for (const b of [robot, ...kept.map((k) => k[0])]) { if (b.inv) delete b.inv; else b.inv = true; if (b !== robot && !state.carcasses.includes(b)) { b.onGround = false; b.coyoteTicks = 0; } }
   } else {                                                           // bloqué : on le RENVOIE à son point de départ, sans rien changer
     robot.x = tr.fx; robot.y = tr.fy;
     for (const [b, dx, dy0] of riders) { b.x = tr.fx + dx; b.y = tr.fy + dy0; }   // TOUTE la pile est renvoyée, rien n'est détruit

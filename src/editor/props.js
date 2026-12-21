@@ -1,12 +1,34 @@
-// ÉDITEUR PC : panneau des PROPRIÉTÉS (à droite). Sélection = ses propriétés ; rien de sélectionné = réglages du niveau.
+// (Commun aux éditeurs PC et téléphone.) ÉDITEUR PC : panneau des PROPRIÉTÉS (à droite). Sélection = ses propriétés ; rien de sélectionné = réglages du niveau.
 // Construit en DOM à chaque changement (peu d'éléments). Les choix à plusieurs valeurs sont des groupes de boutons dont le
 // bouton choisi porte « ✔ » et aria-pressed : jamais la couleur seule.
 
-import { isEditable, isResizable, rectOf, linkBadges, LINK_MODE_LABELS, LEVEL_FIELDS_LOCKED, elementsOf } from "../src/editor/core/edit.js";
-import { WORLD_H } from "../src/editor/core/doc.js";
-import { toolState, valueState } from "../src/editor/core/rules.js";
-import { CHASSIS_IDS } from "../src/editor/core/options.js";
-import { startMode, levelGravity, hasManyRobots, rosterOf, stationBodyState, rosterBodyState, startChassisState, CHASSIS_LABELS, TEAM_MAX } from "../src/editor/core/robots.js";
+import { isEditable, isResizable, rectOf, linkBadges, LINK_MODE_LABELS, LEVEL_FIELDS_LOCKED, elementsOf } from "./core/edit.js";
+import { WORLD_H } from "./core/doc.js";
+import { toolState, valueState } from "./core/rules.js";
+import { CHASSIS_IDS, optionOf } from "./core/options.js";
+import { notesOf, MINIMAP_WARN_WIDTH } from "./core/settings.js";
+import { DEFAULT_START_ON } from "../core/loader.js";
+import { LOOP_TICKS_DEFAULT, TETHER_MIN_PX, TETHER_MAX_PX } from "../core/constants.js";
+
+/** Mots affichés pour les valeurs énumérées (jamais la couleur seule). */
+const WORDS = {
+  TOP: "en haut", BOTTOM: "en bas", LEFT: "à gauche", RIGHT: "à droite", UP: "au sol (↑)", DOWN: "au plafond (↓)",
+  TOTAL: "total (tout le niveau)", LOCAL: "local (ce robot et ce qu'il porte)", PLATE: "bouton", SWITCH: "interrupteur", DETECTOR: "détecteur",
+  CARCASS_FIRST: "carcasses d'abord", PLAYER_FIRST: "joueur d'abord", PLAYER_ONLY: "joueur seulement", CARCASS_ONLY: "carcasses seulement",
+  XY: "en tous sens", X: "à l'horizontale", ONCE: "une fois", HELD: "maintenus",
+};
+/** Options proposées pour chaque type de piège (dans l'ordre d'affichage) ; « commandable » = ceux qu'un bouton commande. */
+const TRAP_OPTIONS = {
+  SPIKES: ["power.startOn", "power.threshold", "power.tempo", "power.tempoShift"],
+  DOOR: ["power.threshold", "power.tempo", "power.tempoShift"],
+  CRUMBLE: ["crumble.delayTicks"],
+  LASER: ["laser.emitter", "laser.always", "laser.warnTicks", "laser.durationTicks", "power.startOn", "power.threshold", "power.tempo", "power.tempoShift"],
+  GRAVITY_FLIP: [],
+  PORTAL: ["portal.oneWay", "portal.facing", "power.startOn", "power.threshold", "power.tempo", "power.tempoShift"],
+  INVERTER: ["inverter.dir", "inverter.scope", "power.startOn", "power.threshold", "power.tempo", "power.tempoShift"],
+};
+const CLEANER_OPTIONS = ["cleaner.targetPriority", "cleaner.speed", "cleaner.detectionRadius", "cleaner.cleanDurationTicks", "cleaner.spawnSafeRadius", "cleaner.moveAxis", "cleaner.firesTriggers"];
+import { startMode, levelGravity, hasManyRobots, rosterOf, stationBodyState, rosterBodyState, startChassisState, CHASSIS_LABELS, TEAM_MAX } from "./core/robots.js";
 
 const OK = { ok: true, reasons: [] };
 const nameOf = (c) => CHASSIS_LABELS[c] || c;
@@ -71,6 +93,82 @@ export function createProps(root, api) {
     return el("label", { class: "num" }, el("span", {}, title), input);
   }
 
+  /**
+   * Champ d'UNE option de la table (options.js) : choix grisés avec leur raison (rules.js), nombre (vide = défaut du jeu).
+   * @param {Object} doc @param {Object} ref @param {string} key @param {*} cur valeur écrite (undefined = absente) @param {Object} ctx
+   */
+  function optField(doc, ref, key, cur, ctx) {
+    const row = optionOf(key), v = row.values, set = (x) => api.act("option", ref, key, x);
+    const dflt = key === "power.startOn" ? DEFAULT_START_ON[ctx.trap && ctx.trap.type]
+      : key === "cleaner.targetPriority" ? (ctx.cleaner && ctx.cleaner.behavior === "WARDEN" ? "CARCASS_FIRST" : "CARCASS_ONLY") : row.def;
+    if (v.kind === "enum") return choice(row.label, v.list.map((x) => [x, WORDS[x] || String(x)]), cur === undefined ? dflt : cur, set, (x) => valueState(doc, key, x, ctx));
+    if (v.kind === "bool") return choice(row.label, [[false, "non"], [true, "oui"]], cur === undefined ? !!dflt : cur, set);
+    if (v.kind === "intOrAll") {
+      const box = el("div", { class: "field" }, int(`${row.label} (${v.text} ; vide : ${dflt})`, cur === "ALL" || cur === undefined ? null : cur, (x) => set(x), { min: 1, max: 8, emptyOk: true, placeholder: String(dflt) }));
+      box.append(optButton(cur === "ALL", "tous (ALL)", OK, () => set(cur === "ALL" ? null : "ALL")));
+      return box;
+    }
+    const input = el("input", { type: "number", step: "any", value: cur === undefined ? "" : String(cur), placeholder: `${dflt}`, "aria-label": row.label });
+    const commit = () => {
+      if (input.value.trim() === "") { if (cur !== undefined) set(null); return; }
+      const x = Number(input.value);
+      if (Number.isFinite(x) && x !== cur) set(x); else input.value = cur === undefined ? "" : String(cur);
+    };
+    input.addEventListener("change", commit);
+    input.addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); commit(); } });
+    return el("label", { class: "num" }, el("span", {}, `${row.label} (${v.text} ; vide : ${dflt})`), input);
+  }
+  /** Caché, traversable : communs aux pièges et aux boutons. */
+  function hiddenGhost(doc, ref, obj, prefix, ctx) {
+    root.append(optField(doc, ref, prefix + ".hidden", obj.hidden, ctx), optField(doc, ref, prefix + ".ghost", obj.ghost, ctx));
+  }
+  /** Réglages d'un piège selon son type. */
+  function trapOptions(doc, sel, t) {
+    const p = t.params || {}, ctx = { trap: t };
+    if (t.type === "PORTAL") {
+      const others = (doc.traps || []).filter((x) => x.type === "PORTAL" && x.id !== t.id).map((x) => [x.id, x.id]);
+      root.append(choice("Partenaire (déclaré sur ce portail)", [[null, "aucun (l'autre le déclare)"], ...others], p.pair === undefined ? null : p.pair,
+        (v) => api.act("option", sel, "portal.pair", v), (v) => (v === null ? OK : valueState(doc, "portal.pair", v, ctx))));
+    }
+    if (t.type === "LASER") pulseField(doc, sel, p.pulse);
+    for (const k of TRAP_OPTIONS[t.type] || []) root.append(optField(doc, sel, k, p[k.split(".")[1]], ctx));
+    if (t.type === "GRAVITY_FLIP") root.append(el("p", { class: "dim small" }, "Le toucher inverse la gravité de tout le niveau. Un déclencheur ou un nettoyeur peut aussi la tirer."));
+    hiddenGhost(doc, sel, t, "trap", ctx);
+  }
+  /** LASER PULSÉ : période, durée allumée, décalage (ticks) ; 0 < allumé < période (règle laser-pulse). */
+  function pulseField(doc, sel, pulse) {
+    const box = el("div", { class: "field" }, el("div", { class: "flabel" }, "Laser pulsé (ticks, 60 par seconde)"));
+    if (!pulse) { box.append(optButton(false, "Rendre pulsé (période 120, allumé 60)", OK, () => api.act("option", sel, "laser.pulse", { period: 120, on: 60 }))); root.append(box); return; }
+    const g = el("div", { class: "grid4" }), put = (k) => (v) => api.act("option", sel, "laser.pulse", { ...pulse, [k]: v });
+    g.append(num("période", pulse.period, put("period")), num("allumé", pulse.on, put("on")), num("décalage", pulse.offset || 0, put("offset")));
+    box.append(g, optButton(false, "Retirer le rythme", OK, () => api.act("option", sel, "laser.pulse", null)));
+    root.append(box);
+  }
+  /** Réglages d'un bouton : type, poids, prérequis, caché, traversable. */
+  function plateOptions(doc, sel, pl) {
+    const ctx = { plate: pl };
+    root.append(optField(doc, sel, "plate.kind", pl.kind, ctx));
+    if ((pl.kind || "PLATE") === "PLATE") root.append(optField(doc, sel, "plate.minMass", pl.minMass, ctx));
+    const others = (doc.plates || []).filter((x) => x.id !== pl.id), rq = pl.requires || null, ids = rq ? rq.ids || [] : [];
+    const box = el("div", { class: "field" }, el("div", { class: "flabel" }, "Prérequis : ne réagit qu'après ces boutons"));
+    if (!others.length) box.append(el("p", { class: "dim small" }, "Aucun autre bouton."));
+    for (const o of others) box.append(optButton(ids.includes(o.id), o.id, OK, () => api.act("requires", pl.id, ids.includes(o.id) ? ids.filter((x) => x !== o.id) : [...ids, o.id], (rq && rq.mode) || "ONCE")));
+    root.append(box);
+    if (ids.length) root.append(choice("Prérequis", [["ONCE", "activés une fois"], ["HELD", "tenus en même temps"]], (rq && rq.mode) || "ONCE", (v) => api.act("requires", pl.id, ids, v)));
+    hiddenGhost(doc, sel, pl, "plate", ctx);
+  }
+  /** Réglages d'un nettoyeur : cible, vitesses, activation. */
+  function cleanerOptions(doc, sel, c) {
+    const ctx = { cleaner: c };
+    for (const k of CLEANER_OPTIONS) root.append(optField(doc, sel, k, c[k.split(".")[1]], ctx));
+    const a = c.activation || { type: "ALWAYS" }, trig = (doc.triggers || []).map((t) => t.id);
+    root.append(choice("Activation", [["ALWAYS", "dès le départ"], ["TIMER", "au bout d'un temps"], ["TRIGGER", "par un déclencheur"]], a.type,
+      (v) => api.act("activation", c.id, v === "TIMER" ? { type: v, atTick: 600 } : v === "TRIGGER" ? { type: v, triggerId: trig[0] } : { type: v }),
+      (v) => valueState(doc, "cleaner.activation", v, { cleaner: c, triggerId: trig[0] })));
+    if (a.type === "TIMER") root.append(int("Activé au tick (60 par seconde)", a.atTick, (v) => api.act("activation", c.id, { type: "TIMER", atTick: v }), { min: 0 }));
+    if (a.type === "TRIGGER") root.append(choice("Déclencheur", trig.map((id) => [id, id]), a.triggerId, (v) => api.act("activation", c.id, { type: "TRIGGER", triggerId: v })));
+  }
+
   function geometry(doc, sel) {
     const r = rectOf(doc, sel);
     if (!r) return null;
@@ -110,12 +208,24 @@ export function createProps(root, api) {
         else root.append(choice("Caisson de la trappe", [["LEFT", "à gauche"], ["RIGHT", "à droite"]], p.side === "RIGHT" ? "RIGHT" : "LEFT", (v) => api.act("prop", sel, "side", v)));
         root.append(choice("Au départ", [[false, "fermée"], [true, "ouverte"]], p.startOn === true, (v) => api.act("prop", sel, "startOn", v)));
       }
+      trapOptions(doc, sel, t);
       const plates = (doc.plates || []).filter((pl) => linksOfPlate(doc, pl).some((l) => l.id === t.id));
       const box = el("div", { class: "field" }, el("div", { class: "flabel" }, badges.traps[t.id] ? `Commandé par (badge ${badges.traps[t.id]})` : "Commandé par"));
       if (!plates.length) box.append(el("p", { class: "dim small" }, "Aucun bouton. Outil LIEN : cliquez un bouton puis ce piège."));
       for (const pl of plates) box.append(el("p", { class: "small" }, `${pl.id}`));
+      for (const tg of (doc.triggers || []).filter((x) => (x.trapIds || []).includes(t.id))) box.append(el("p", { class: "small" }, `déclencheur ${tg.id}`));
       root.append(box);
     }
+    if (sel.kind === "trigger") {
+      const tg = doc.triggers.find((x) => x.id === sel.id), ids = tg.trapIds || (tg.trap ? [tg.trap] : []);
+      const box = el("div", { class: "field" }, el("div", { class: "flabel" }, "Actionne (au passage d'un robot)"));
+      if (!ids.length) box.append(el("p", { class: "small" }, "△ Aucun piège : le jeu refuse un déclencheur vide. Outil LIEN : cliquez ce déclencheur puis un piège."));
+      for (const id of ids) box.append(el("div", { class: "linkrow" }, el("span", { class: "badge" }, badges.traps[id] || "?"), el("span", { class: "grow" }, id),
+        optButton(false, "Retirer", ids.length > 1 ? OK : { ok: false, reasons: ["Au moins un piège."] }, () => api.act("triggerLink", tg.id, id))));
+      root.append(box);
+    }
+    if (sel.kind === "purge") { const z = doc.purgeZones.find((x) => x.id === sel.id); root.append(optField(doc, sel, "purgeZone.dissolveDelayTicks", z.dissolveDelayTicks, {})); }
+    if (sel.kind === "cleaner") cleanerOptions(doc, sel, doc.cleaners.find((x) => x.id === sel.id));
     if (sel.kind === "plate") {
       const pl = doc.plates.find((x) => x.id === sel.id);
       root.append(choice("Bouton", [["UP", "au sol"], ["DOWN", "au plafond"]], pl.facing === "DOWN" ? "DOWN" : "UP", (v) => api.act("prop", sel, "facing", v)));
@@ -128,6 +238,7 @@ export function createProps(root, api) {
         box.append(el("div", { class: "linkrow" }, el("span", { class: "badge" }, badges.traps[l.id] || "?"), el("span", { class: "grow" }, l.id), sel2, el("button", { type: "button", on: { click: () => api.act("unlink", pl.id, l.id) } }, "Retirer")));
       }
       root.append(box);
+      plateOptions(doc, sel, pl);
     }
     if (sel.kind === "entry") startField(doc);
     if (sel.kind === "station") stationPanel(doc, doc.stations.find((x) => x.id === sel.id));
@@ -145,12 +256,19 @@ export function createProps(root, api) {
 
   function stationPanel(doc, st) {
     root.append(toggles("Corps proposés (1 à 4)", CHASSIS_IDS, (c) => st.bodies.includes(c), (c, on) => stationBodyState(doc, st.id, c, on), (c, on) => api.act("stationBody", st.id, c, on)));
-    root.append(choice("Robot pré-imprimé (au moins une station en a un)", [[null, "aucun"], ...st.bodies.map((c) => [c, nameOf(c)])], st.pre === undefined ? null : st.pre,
+    root.append(choice("Robot pré-imprimé (aucun nulle part : la partie démarre figée, la 1re impression compte)", [[null, "aucun"], ...st.bodies.map((c) => [c, nameOf(c)])], st.pre === undefined ? null : st.pre,
       (v) => api.act("stationPre", st.id, v), (v) => valueState(doc, "station.pre", v, { station: st })));
     const cps = (doc.checkpoints || []).map((c) => c.id);
     root.append(choice("Verrou : s'ouvre au point de contrôle", [[null, "aucun"], ...cps.map((id) => [id, id])], st.unlock === undefined ? null : st.unlock,
       (v) => api.act("stationUnlock", st.id, v), (v) => valueState(doc, "station.unlock", v, { station: st })));
     if (!cps.length) root.append(el("p", { class: "dim small" }, "Aucun point de contrôle : posez-en un (outil ⚑) pour verrouiller cette station."));
+    root.append(choice("Gravité de cette station", [[1, "↓ au sol"], [-1, "↑ au plafond"]], st.gravity === -1 ? -1 : 1,
+      (v) => api.act("stationGravity", st.id, v), (v) => valueState(doc, "station.gravity", v, { station: st, printer: { kind: "station", id: st.id } })));
+    const tmode = st.tether === undefined ? "LEVEL" : st.tether === null ? "NONE" : "OWN";
+    root.append(choice("Fil de cette station", [["LEVEL", doc.tether ? `celui du niveau (${doc.tether.length} px)` : "celui du niveau (aucun)"], ["NONE", "aucun"], ["OWN", "le sien"]], tmode,
+      (v) => api.act("stationTether", st.id, v === "LEVEL" ? undefined : v === "NONE" ? null : (doc.tether ? doc.tether.length : 400)),
+      (v) => (v === "LEVEL" ? OK : valueState(doc, "station.tether", v === "NONE" ? null : 400, { station: st }))));
+    if (tmode === "OWN") root.append(int(`Longueur du fil (${TETHER_MIN_PX} à ${TETHER_MAX_PX} px)`, st.tether, (v) => api.act("stationTether", st.id, v), { min: TETHER_MIN_PX, max: TETHER_MAX_PX }));
   }
 
   /** Corps de départ : tous les corps ; un corps non proposé est ajouté aux corps proposés. Grisé avec une équipe (raison). */
@@ -163,8 +281,8 @@ export function createProps(root, api) {
   /** Gravité des imprimantes : flèche + mot, rappel des commandes échangées. */
   function gravityField(doc) {
     const g = levelGravity(doc), many = hasManyRobots(doc);
-    root.append(choice(many ? "Gravité (un seul sens pour tout le niveau : plusieurs robots)" : "Gravité des imprimantes", [[1, "↓ normale"], [-1, "↑ inversée"]], g === "MIXED" ? null : g, (v) => api.act("gravity", v)));
-    if (g === "MIXED") root.append(el("p", { class: "small" }, "△ Sens différents selon l'imprimante (permis avec un seul robot) : un choix ci-dessus les aligne toutes."));
+    root.append(choice(many ? "Gravité des imprimantes (toutes)" : "Gravité des imprimantes", [[1, "↓ normale"], [-1, "↑ inversée"]], g === "MIXED" ? null : g, (v) => api.act("gravity", v)));
+    if (g === "MIXED") root.append(el("p", { class: "small" }, "△ Sens différents selon l'imprimante (permis avec un seul robot ou avec des stations) : un choix ci-dessus les aligne toutes."));
     root.append(el("p", { class: "dim small" }, "En gravité inversée, ◀ et ▶ sont échangés (le jeu échange les commandes quand le robot est à l'envers)."));
   }
 
@@ -208,13 +326,36 @@ export function createProps(root, api) {
     root.append(el("p", { class: "dim small" }, `Robots en veille : ${sq} sur 7. ${sqs.ok ? "Outil ☻ pour en poser." : "⊘ " + sqs.reasons.join(" ")}`));
   }
 
+  /** ÉTAPE 4e : boucles, fil, difficulté, étiquettes, notes ; seuil de densité des contrôles (réglage de la page). */
+  function specialSettings(doc, state) {
+    root.append(el("h3", {}, "Spéciaux"));
+    if (doc.loops) root.append(el("div", { class: "field" }, int("Boucles : durée d'un enregistrement (30 à 600 ticks)", doc.loops.maxTicks, (v) => api.act("loops", v), { min: 30, max: 600 }), optButton(false, "Retirer les boucles", OK, () => api.act("loops", null))));
+    else root.append(el("div", { class: "field" }, el("div", { class: "flabel" }, "Boucles : absentes"), optButton(false, "Ajouter les boucles", toolState(doc, "loops"), () => api.act("loops", LOOP_TICKS_DEFAULT))));
+    if (doc.tether) root.append(el("div", { class: "field" }, int(`Fil du niveau (${TETHER_MIN_PX} à ${TETHER_MAX_PX} px ; une station peut avoir le sien)`, doc.tether.length, (v) => api.act("tether", v), { min: TETHER_MIN_PX, max: TETHER_MAX_PX }), optButton(false, "Retirer le fil du niveau", OK, () => api.act("tether", null))));
+    else root.append(el("div", { class: "field" }, el("div", { class: "flabel" }, "Fil du niveau : absent"), optButton(false, "Ajouter un fil (400 px)", toolState(doc, "tether"), () => api.act("tether", 400))));
+    root.append(choice("Difficulté affichée", [1, 2, 3, 4, 5].map((v) => [v, "★".repeat(v)]), doc.difficulty === undefined ? 1 : doc.difficulty, (v) => api.act("difficulty", v)));
+    const tags = el("input", { type: "text", value: (doc.tags || []).join(", "), "aria-label": "Étiquettes, séparées par des virgules" });
+    tags.addEventListener("change", () => api.act("tags", tags.value.split(",")));
+    root.append(el("label", { class: "field" }, el("div", { class: "flabel" }, "Étiquettes (virgules, 8 au plus)"), tags));
+    const notes = el("textarea", { class: "notes", "aria-label": "Notes de conception, une par ligne" });
+    notes.value = notesOf(doc).join("\n");
+    notes.addEventListener("change", () => api.act("notes", notes.value.split("\n")));
+    root.append(el("label", { class: "field" }, el("div", { class: "flabel" }, "Notes de conception (une par ligne, gardées à l'export)"), notes));
+    root.append(int("Contrôles : densité, alerte au-delà de (px sans rien à lire)", state.prefs ? state.prefs.density : 1280, (v) => { if (v >= 320) api.act("density", v); }, { min: 320 }));
+  }
+
   function levelSettings(doc, status, state) {
     root.append(el("h2", {}, "Réglages du niveau"));
     const name = el("input", { type: "text", value: doc.name || "", maxlength: "40", "aria-label": "Nom du niveau" });
     name.addEventListener("change", () => api.act("name", name.value));
     root.append(el("label", { class: "field" }, el("div", { class: "flabel" }, "Nom"), name));
     root.append(el("p", { class: "small" }, `Identifiant : ${doc.id || "(aucun)"}`));
-    root.append(el("p", { class: "small" }, `Taille : ${doc.width} × ${WORLD_H} px. Hauteur : 720 px seulement (limite du moteur). Largeur variable : étape 4a.`));
+    root.append(int(`Largeur du monde (≥ 1280 px ; hauteur fixe ${WORLD_H})`, doc.width, (v) => api.act("width", v), { min: 1280 }));
+    if (doc.width > MINIMAP_WARN_WIDTH) root.append(el("p", { class: "small" }, `△ Au-delà de ${MINIMAP_WARN_WIDTH} px, la mini-carte du jeu devient peu lisible.`));
+    root.append(int("Graine du hasard (entier)", doc.seed === undefined ? 1 : doc.seed, (v) => api.act("seed", v)));
+    root.append(el("div", { class: "field" }, el("div", { class: "flabel" }, "Vue fixe"),
+      doc.view ? el("p", { class: "small" }, `x ${doc.view.x}, ${doc.view.w} × ${doc.view.h} (bas collé à 720)`) : el("p", { class: "dim small" }, "Absente : la caméra suit le robot. Outil ▭ pour tracer le cadre."),
+      doc.view ? optButton(false, "Retirer la vue fixe", OK, () => api.act("view", null)) : null));
     const sol = Array.isArray(doc.declaredSolution) ? doc.declaredSolution.reduce((s, r) => s + (Array.isArray(r) ? r[1] : 0), 0) : 0;
     root.append(el("div", { class: "field" }, el("div", { class: "flabel" }, "Solution"),
       el("p", { class: "small" }, sol ? `déclarée : ${sol} ticks (${(sol / 60).toFixed(1)} s)` : "aucune : testez (T), finissez le niveau, puis « Déclarer comme solution »."),
@@ -222,6 +363,7 @@ export function createProps(root, api) {
         el("button", { type: "button", on: { click: () => api.act("test") } }, "Tester (T)"),
         el("button", { type: "button", disabled: !sol || status.state === "invalide", on: { click: () => api.act("replay") } }, "Rejouer la solution"))));
     robotsSettings(doc);
+    specialSettings(doc, state);
     const locked = Object.keys(LEVEL_FIELDS_LOCKED).filter((k) => doc[k] !== undefined && !(Array.isArray(doc[k]) && doc[k].length === 0));
     const others = elementsOf(doc).filter((e) => !e.editable).length;
     if (locked.length || others) {
