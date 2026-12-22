@@ -19,6 +19,7 @@
       <button id="btn-perso" type="button" hidden>Niveaux de levels/perso…</button>
       <button id="btn-save" type="button">Enregistrer (Ctrl+S)</button>
       <button id="btn-copy" type="button">Copier le texte</button>
+      <button id="btn-qr" type="button">QR pour le téléphone…</button>
       <button id="btn-text" type="button">Voir le texte…</button>
       <button id="btn-dir" type="button" hidden>Dossier d'enregistrement…</button>
       <button id="btn-phone" type="button" hidden>Voir sur téléphone…</button>
@@ -96,6 +97,15 @@
     <form method="dialog">
       <h2>Texte du niveau (format du jeu, importable sur le téléphone)</h2>
       <pre id="preview" tabindex="0"></pre>
+      <div class="row"><button value="cancel">Fermer</button></div>
+    </form>
+  </dialog>
+  <dialog id="dlg-qr" class="qr">
+    <form method="dialog">
+      <h2>QR pour le téléphone</h2>
+      <p>Visez ce QR code avec l'appareil photo du téléphone (K-LONE installé), puis ouvrez le lien proposé : le jeu montre le nom du niveau et demande confirmation avant de l'ajouter à « mes niveaux ».</p>
+      <canvas id="qr-canvas" aria-label="QR code du niveau"></canvas>
+      <p id="qr-info" class="small"></p>
       <div class="row"><button value="cancel">Fermer</button></div>
     </form>
   </dialog>

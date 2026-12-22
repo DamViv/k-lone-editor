@@ -332,7 +332,7 @@ export function createEditorSession(d) {
         const h = view.handleAt(rectOf(doc, selection), s.x, s.y, handleHalf(rectOf(doc, selection), s));
         if (h) { drag = { type: "resize", ref: selection, handle: h, orig: rectOf(doc, selection), start: w, s0: s, moved: false }; return; }
       }
-      const hit = hitTest(doc, w.x, w.y, HIT_TOL / zoom);
+      const hit = hitTest(doc, w.x, w.y, HIT_TOL / zoom, 1 / zoom);
       if (tool === "link") { drag = { type: "tap", hit, s0: s }; return; }
       if (hit) { drag = { type: "move", ref: hit, start: w, s0: s, moved: false, orig: rectOf(doc, hit), was: selection }; selection = hit; return; }
       drag = { type: "pan", s0: s, last: s, moved: false };
@@ -388,7 +388,7 @@ export function createEditorSession(d) {
       run(() => applyDrawTool(doc, dr.kind, r, step(), surfaceReach(view.cam.zoom))); refreshPanel();
     } else if (dr.type === "tap") {
       if (isDrag(dr.s0, s)) return;                                    // glissé : ce n'était pas un toucher
-      if (tool === "link") { linkClick(hitTest(doc, w.x, w.y, HIT_TOL / view.cam.zoom)); return; }
+      if (tool === "link") { linkClick(hitTest(doc, w.x, w.y, HIT_TOL / view.cam.zoom, 1 / view.cam.zoom)); return; }
       if (CLICK_TOOLS.has(tool)) { run(() => applyClickTool(doc, tool, w, step(), surfaceReach(view.cam.zoom))); refreshPanel(); }
     }
   };

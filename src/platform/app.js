@@ -22,6 +22,7 @@ import { createPauseMenu } from "./pausemenu.js";
 import { createStationBubble } from "./bubble.js";
 import { createLostScreen } from "./lostscreen.js";
 import { createCustomStore, newCustomId, parseLevelText, isValidated } from "./custom.js";
+import { readLevelLink } from "../editor/core/share.js";
 import { createTextModal } from "./textModal.js";
 import { createEditorSession } from "./editorSession.js";
 import { clientToSurface } from "../render/coords.js";
@@ -211,10 +212,41 @@ export function createApp(env, levelsJson, opts = {}) {
     if (text === null) return;
     const r = parseLevelText(text, allIds());
     if (!r.ok) { menuMessage = r.error; syncMenu(); return; }
+    addImported(r);
+  }
+  /** Range un niveau importé (déjà passé par parseLevelText) dans « mes niveaux » et le montre dans l'écran des niveaux. */
+  function addImported(r) {
     custom.put(r.doc); registerCustom(r.doc);
     menuMessage = "« " + r.doc.name + " » importé" + (r.validated ? " (validé)." : " : à tester pour le valider.");
     menuPage = Math.floor((names.length - 1) / 12); menuHot = names.length - 1;
     syncMenu();
+  }
+  let linkBusy = false;
+  /**
+   * LIEN D'IMPORT reçu (QR code lu par l'appareil photo, src/editor/core/share.js) : donnée NON FIABLE.
+   * Le lien est lu et borné (readLevelLink), le texte passe par l'import normal (parseLevelText : mêmes validations,
+   * mêmes bornes, identifiant neuf si déjà pris), puis on DEMANDE confirmation en montrant le nom. Rien n'est importé
+   * sans « Importer », rien n'écrase un niveau existant. Hors de l'écran des niveaux (jeu, éditeur, essai) ou si une
+   * fenêtre est déjà ouverte, rien n'est fait : un message demande de revenir à l'écran des niveaux et de rescanner.
+   * @param {string} url
+   * @returns {Promise<"imported"|"cancelled"|"refused"|"busy">}
+   */
+  async function importFromLink(url) {
+    if (linkBusy || modal.isOpen() || mode !== "play") { renderer.toast("Niveau reçu : revenez à l'écran des niveaux puis rescannez le QR code"); return "busy"; }
+    linkBusy = true;
+    try {
+      if (!menuOpen || menuView !== "grid") openMenu();         // en partie ou au menu de pause : le jeu se met en pause, l'écran des niveaux s'ouvre
+      const link = await readLevelLink(url);
+      const r = link.ok ? parseLevelText(link.text, allIds()) : link;
+      if (!r.ok) { menuMessage = "QR code refusé : " + r.error; syncMenu(); return "refused"; }
+      const notes = r.notes.length ? "\n\n" + r.notes.join("\n") : "";
+      const ok = await modal.ask({ title: "Importer ce niveau ?", message: "« " + r.doc.name + " »" + (r.validated ? " (validé)" : " (non validé)") + "\nIl sera AJOUTÉ à « mes niveaux » : aucun niveau existant n'est remplacé." + notes, field: false, okLabel: "Importer", cancelLabel: "Annuler" });
+      if (ok === null) { menuMessage = "Import annulé."; syncMenu(); return "cancelled"; }
+      const again = parseLevelText(link.text, allIds());         // relu avec les identifiants d'APRÈS la question (rien n'écrase)
+      if (!again.ok) { menuMessage = "QR code refusé : " + again.error; syncMenu(); return "refused"; }
+      addImported(again);
+      return "imported";
+    } finally { linkBusy = false; }
   }
   // --- éditeur de niveaux : modes "edit" (on construit) et "test" (on joue son niveau pour le VALIDER) ---
   let session = null, testRec = [], lastEdited = null;
@@ -532,7 +564,7 @@ export function createApp(env, levelsJson, opts = {}) {
     /** Écran de sélection : ouvrir/fermer, état (pour les tests et le débogage). */
     openMenu, closeMenu, isMenuOpen: () => menuOpen, nextLevel, playLevel, save,
     /** Éditeur de niveaux (pour les tests et le débogage) : mode courant ("play" | "edit" | "test"), session, niveaux perso. */
-    getMode: () => mode, session, custom, modal, enterEdit, getNames: () => names.slice(), isCustom: (id) => customIds.has(id),
+    getMode: () => mode, session, custom, modal, enterEdit, importFromLink, getNames: () => names.slice(), isCustom: (id) => customIds.has(id),
     audio, pause, bar, bubble,
     /** Menu de pause ouvert ? (le bouton Retour d'Android le referme au lieu de proposer de quitter) */
     isPauseOpen: () => menuOpen && menuView === "hub",

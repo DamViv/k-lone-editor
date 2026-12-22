@@ -1,7 +1,7 @@
 // CONTRÔLE DES BUILDS (docs/ETUDE-EDITEUR.md §7.3) : lancé à la fin de `npm run build` / `android:sync` (dist/, l'APK)
 // et de `npm run editor:build` (dist-editor/, l'éditeur PC sans serveur). Échoue (code 1) si :
 //  - app (dist/) : un fichier de l'éditeur PC y est (editor.html, editor/…), ou une chaîne témoin du relais d'écriture, du
-//    code de test sans APK (?essai, étape 5) ou de la clé de la page PC ;
+//    code de test sans APK (?essai, étape 5), de la clé de la page PC ou du QR code (bibliothèque uqr) de l'éditeur PC ;
 //  - editor (dist-editor/) : pas d'index.html, ou une chaîne témoin du relais ou du code ?essai (réservés au serveur de dev).
 // Affiche aussi la liste des fichiers et la taille totale (à comparer d'une étape à l'autre dans les rapports).
 // Usage : node tools/check-dist.mjs app dist | node tools/check-dist.mjs editor dist-editor
@@ -10,8 +10,9 @@ import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
-/** Chaînes témoins. relay = préfixe des adresses du relais ; essai = code de chargement ?essai (étape 5) ; editorKey = clé de la page PC. */
-export const MARKERS = Object.freeze({ relay: "__editor-relay", essai: "__klone-essai", editorKey: "k-lone:editor-pc" });
+/** Chaînes témoins. relay = préfixe des adresses du relais ; essai = code de chargement ?essai (étape 5) ; editorKey = clé de la page PC ;
+ *  qr = dessin du QR de l'éditeur PC (editor/qr.js) ; qrLib = message propre à la bibliothèque QR uqr (éditeur PC seulement). */
+export const MARKERS = Object.freeze({ relay: "__editor-relay", essai: "__klone-essai", editorKey: "k-lone:editor-pc", qr: "__klone-qr-pc", qrLib: "Mask value out of range" });
 
 /**
  * Fichiers d'un dossier (chemins relatifs avec « / », taille, contenu texte).

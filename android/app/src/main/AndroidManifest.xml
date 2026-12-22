@@ -23,6 +23,14 @@
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
 
+            <!-- Lien d'import d'un niveau (QR code de l'éditeur PC) : klone://import?d=…&c=… ; aucune permission -->
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="klone" android:host="import" />
+            </intent-filter>
+
         </activity>
 
         <provider

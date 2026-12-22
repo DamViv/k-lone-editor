@@ -395,3 +395,54 @@ test("carte du menu : le crayon ne chevauche ni la coche/le score en haut à dro
   assert.ok(!overlap(c.edit, topRight), "crayon / coche");
   assert.ok(icons.y + icons.h <= c.y + c.h, "les icônes restent dans la carte");
 });
+
+// ===================== IMPORT PAR QR CODE (lien klone://import) =====================
+const modalButton = (a, cls) => { const root = a.app.modal.isOpen() && a.win.document.body.children.filter((c) => c.className === "text-modal").pop(); const find = (e) => (e.className === cls ? e : (e.children || []).map(find).find(Boolean)); return root && find(root); };
+const tick = () => new Promise((r) => setTimeout(r, 0));
+const waitModal = async (a) => { for (let i = 0; i < 50 && !a.app.modal.isOpen(); i++) await tick(); return a.app.modal.isOpen(); };
+const qrDoc = () => ({ ...raw("mvp-01"), id: "perso-recu", name: "Reçu par QR" });
+
+test("import par QR : nom montré, RIEN d'importé sans « Importer » ; confirmé il rejoint « mes niveaux » ; même id déjà pris : id neuf, rien n'est écrasé", async () => {
+  const { makeLevelLink } = await import("../src/editor/core/share.js");
+  const a = makeApp({ startInMenu: true }); a.frames(2);
+  const { link } = await makeLevelLink(qrDoc());
+  const before = a.app.getNames().length;
+  let p = a.app.importFromLink(link);
+  assert.equal(await waitModal(a), true, "une question est posée");
+  a.app.modal.close();                                                // Annuler
+  assert.equal(await p, "cancelled");
+  assert.equal(a.app.getNames().length, before, "annulé : rien d'importé");
+  assert.equal(a.storage.getItem("neon-sacrifice:custom:v1"), null, "rien d'écrit");
+  p = a.app.importFromLink(link); await waitModal(a);
+  modalButton(a, "text-modal-ok").dispatchEvent(new Event("click"));
+  assert.equal(await p, "imported");
+  assert.ok(a.app.isCustom("perso-recu"));
+  assert.equal(a.app.custom.get("perso-recu").name, "Reçu par QR");
+  const first = JSON.stringify(a.app.custom.get("perso-recu"));
+  p = a.app.importFromLink(link); await waitModal(a);                 // le même niveau, une 2e fois
+  modalButton(a, "text-modal-ok").dispatchEvent(new Event("click"));
+  assert.equal(await p, "imported");
+  assert.equal(JSON.stringify(a.app.custom.get("perso-recu")), first, "l'existant n'est pas écrasé");
+  assert.equal(a.app.getNames().length, before + 2, "le second a reçu un autre identifiant");
+});
+
+test("import par QR : lien abîmé ou niveau invalide refusé SANS question ; hors de l'écran des niveaux (éditeur) : rien, un message ; en partie : pause puis question", async () => {
+  const { makeLevelLink } = await import("../src/editor/core/share.js");
+  const a = makeApp({ startInMenu: true }); a.frames(2);
+  const before = a.app.getNames().length;
+  const { link } = await makeLevelLink(qrDoc());
+  assert.equal(await a.app.importFromLink(link.slice(0, -3)), "refused");
+  assert.equal(a.app.modal.isOpen(), false);
+  const invalid = await makeLevelLink({ id: "perso-x", name: "vide" });
+  assert.equal(await a.app.importFromLink(invalid.link), "refused", "l'import normal juge le niveau");
+  assert.equal(a.app.getNames().length, before);
+  a.app.enterEdit(qrDoc());
+  assert.equal(await a.app.importFromLink(link), "busy");
+  assert.equal(a.app.getMode(), "edit", "l'éditeur n'est pas interrompu");
+  const b = makeApp(); b.frames(5);
+  assert.equal(b.app.isMenuOpen(), false);
+  const p = b.app.importFromLink(link);
+  assert.equal(await waitModal(b), true);
+  assert.equal(b.app.isMenuOpen(), true, "la partie est mise en pause (écran des niveaux)");
+  b.app.modal.close(); assert.equal(await p, "cancelled");
+});

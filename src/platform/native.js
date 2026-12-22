@@ -1,6 +1,8 @@
 // PLATEFORME NATIVE (Android, via Capacitor) : sauvegarde dans Preferences, bouton Retour, mise en pause en arrière-plan.
 // Tout est INJECTÉ (window, plugins, application) : aucun import de Capacitor ici. Testable sous Node ; dans le navigateur, rien de tout cela ne s'active.
 
+import { isLevelLink } from "../editor/core/share.js";
+
 /** Les clés de sauvegarde du jeu (progression, niveaux perso). Preferences ne sait pas « tout lister » de façon synchrone : on les charge par leur nom. */
 // Clés HISTORIQUES (du temps où le jeu s'appelait autrement) : ne jamais les renommer, les sauvegardes existantes seraient perdues.
 // (+ neon-sacrifice:zoom:v1 : le cran de zoom des niveaux à vue fixe ; sans elle dans cette liste, le réglage serait perdu à la fermeture)
@@ -73,6 +75,24 @@ export function createPauseHandler({ app, store }) {
 }
 
 /**
+ * LIEN D'IMPORT (klone://import?…, QR code de l'éditeur PC) reçu par Android : transmis à l'application, qui le lit,
+ * le valide et demande confirmation (app.importFromLink). Tout autre lien est ignoré. Un même lien reçu deux fois en
+ * moins de `sameWindowMs` (lancement par le lien : getLaunchUrl ET appUrlOpen) n'est traité qu'une fois ; rescanné
+ * plus tard, il est traité de nouveau.
+ * @param {{app:{importFromLink:(url:string)=>Promise<string>}, now?:()=>number, sameWindowMs?:number}} deps
+ * @returns {(url:unknown)=>Promise<string>|null}
+ */
+export function createLinkHandler({ app, now = () => Date.now(), sameWindowMs = 5000 }) {
+  let last = null, lastAt = -Infinity;
+  return function onLink(url) {
+    if (!isLevelLink(url)) return null;
+    if (url === last && now() - lastAt <= sameWindowMs) return null;
+    last = url; lastAt = now();
+    return app.importFromLink(url);
+  };
+}
+
+/**
  * Branche tout ce qui est propre à Android sur l'application déjà créée.
  * @param {any} win window
  * @param {{App:{addListener:Function, exitApp:Function}}} plugins
@@ -86,5 +106,8 @@ export function installNative(win, plugins, app, store) {
   plugins.App.addListener("backButton", () => { back(); });
   plugins.App.addListener("pause", pause);
   plugins.App.addListener("appStateChange", (s) => { if (s && s.isActive === false) pause(); });
-  return { back, pause };
+  const link = createLinkHandler({ app });
+  plugins.App.addListener("appUrlOpen", (e) => { link(e && e.url); });                    // appli déjà ouverte
+  if (plugins.App.getLaunchUrl) plugins.App.getLaunchUrl().then((r) => { link(r && r.url); }, () => {});   // appli lancée par le lien
+  return { back, pause, link };
 }

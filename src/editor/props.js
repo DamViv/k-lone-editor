@@ -2,7 +2,7 @@
 // Construit en DOM à chaque changement (peu d'éléments). Les choix à plusieurs valeurs sont des groupes de boutons dont le
 // bouton choisi porte « ✔ » et aria-pressed : jamais la couleur seule.
 
-import { isEditable, isResizable, rectOf, linkBadges, LINK_MODE_LABELS, LEVEL_FIELDS_LOCKED, elementsOf } from "./core/edit.js";
+import { isEditable, isResizable, rectOf, linkBadges, LINK_MODE_LABELS, LEVEL_FIELDS_LOCKED, elementsOf, selectableOf } from "./core/edit.js";
 import { WORLD_H } from "./core/doc.js";
 import { toolState, valueState } from "./core/rules.js";
 import { CHASSIS_IDS, optionOf } from "./core/options.js";
@@ -187,7 +187,7 @@ export function createProps(root, api) {
     const { doc, selection: sel, status } = state;
     root.replaceChildren();
     if (!sel) return levelSettings(doc, status, state);
-    const e = elementsOf(doc).find((x) => x.ref.kind === sel.kind && x.ref.id === sel.id && x.ref.i === sel.i && x.ref.family === sel.family);
+    const e = selectableOf(doc).find((x) => x.ref.kind === sel.kind && x.ref.id === sel.id && x.ref.i === sel.i && x.ref.family === sel.family);
     if (!e) return levelSettings(doc, status, state);
     root.append(el("h2", {}, e.label));
     if (!isEditable(doc, sel)) {
@@ -197,6 +197,11 @@ export function createProps(root, api) {
       return;
     }
     root.append(geometry(doc, sel));
+    if (sel.kind === "view") {                                         // vue fixe : bas toujours collé à 720 (y recalculé)
+      root.append(el("p", { class: "dim small" }, "Bas collé au bas du monde (720) : y suit la hauteur. Suppr (ou ce bouton) la retire : la caméra suit alors le robot."));
+      root.append(optButton(false, "Retirer la vue fixe", OK, () => api.act("view", null)));
+      return;
+    }
     const badges = linkBadges(doc);
     if (sel.kind === "trap") {
       const t = doc.traps.find((x) => x.id === sel.id), p = t.params || {};

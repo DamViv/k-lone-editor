@@ -3,7 +3,7 @@
 // Chaque élément a sa SILHOUETTE (pointes en dents, porte hachurée, bouton en barre à bosse, départ en robot, sortie en
 // cadre fléché, éléments non modifiables en pointillés) et son étiquette : jamais la couleur seule.
 
-import { elementsOf, linkBadges, linkPairs, sameRef, isResizable, LINK_MODE_LABELS } from "./core/edit.js";
+import { elementsOf, selectableOf, linkBadges, linkPairs, sameRef, isResizable, LINK_MODE_LABELS, VIEW_TAG } from "./core/edit.js";
 import { WORLD_H } from "./core/doc.js";
 import { stationGeometry, drawLock } from "../render/stations.js";
 import { CHASSIS } from "../core/chassis.js";
@@ -132,7 +132,13 @@ export function createView(canvas, env = {}) {
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     ctx.font = "12px system-ui, 'Segoe UI', sans-serif"; ctx.textBaseline = "alphabetic";
     label(`Monde ${W} × ${WORLD_H} px (hauteur fixe)`, 0, -6, COL.frame, "left");
-    if (doc.view && typeof doc.view.x === "number") label(`Vue fixe ${doc.view.w} × ${doc.view.h} (outil ▭ pour la refaire)`, doc.view.x + 4, doc.view.y + 14, COL.other, "left");
+    if (doc.view && typeof doc.view.x === "number") {               // ÉTIQUETTE « Vue fixe » : la toucher sélectionne la vue (zone VIEW_TAG du cœur commun)
+      const p = view.toScreen(doc.view.x, doc.view.y);
+      ctx.fillStyle = "rgba(7,9,16,0.85)"; ctx.fillRect(p.x, p.y, VIEW_TAG.w, VIEW_TAG.h);
+      ctx.strokeStyle = COL.other; ctx.lineWidth = 1; ctx.strokeRect(p.x + 0.5, p.y + 0.5, VIEW_TAG.w - 1, VIEW_TAG.h - 1);
+      ctx.fillStyle = COL.other; ctx.textAlign = "left";
+      ctx.fillText(`▭ Vue fixe ${doc.view.w} × ${doc.view.h}`, p.x + 5, p.y + 14, VIEW_TAG.w - 10);
+    }
     const rectById = {};
     for (const e of els) if (e.ref.kind === "trap" || e.ref.kind === "plate" || e.ref.kind === "trigger") rectById[e.ref.kind + ":" + e.ref.id] = e.rect;
     const sel = m.selection;
@@ -149,7 +155,7 @@ export function createView(canvas, env = {}) {
       const letters = e.ref.kind === "trap" ? (badges.traps[e.ref.id] ? [badges.traps[e.ref.id]] : null) : e.ref.kind === "plate" ? badges.plates[e.ref.id] : e.ref.kind === "trigger" ? badges.triggers[e.ref.id] : null;
       if (letters) badge(e.rect, letters.join(" "));
     }
-    if (sel) { const e = els.find((el) => sameRef(el.ref, sel)); if (e) selectionBox(e.rect, isResizable(doc, sel)); }
+    if (sel) { const e = selectableOf(doc).find((el) => sameRef(el.ref, sel)); if (e) selectionBox(e.rect, isResizable(doc, sel)); }
     if (m.linkFrom) { const e = els.find((el) => sameRef(el.ref, m.linkFrom)); if (e) selectionBox(e.rect, false, true); }
     if (m.draft) draftBox(m.draft);
   }

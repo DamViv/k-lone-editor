@@ -4,7 +4,7 @@
 
 /**
  * @param {Document} doc
- * @returns {{ask:(o:{title:string, message?:string, value?:string, multiline?:boolean, readOnly?:boolean, okLabel?:string, cancelLabel?:string|null})=>Promise<string|null>, isOpen:()=>boolean, close:()=>void}}
+ * @returns {{ask:(o:{title:string, message?:string, value?:string, multiline?:boolean, readOnly?:boolean, field?:boolean, okLabel?:string, cancelLabel?:string|null})=>Promise<string|null>, isOpen:()=>boolean, close:()=>void}}
  */
 export function createTextModal(doc) {
   let open = null;                    // { resolve, root }
@@ -29,7 +29,7 @@ export function createTextModal(doc) {
       field.className = "text-modal-field";
       field.value = o.value || "";
       if (o.readOnly) { field.readOnly = true; if (field.setAttribute) field.setAttribute("readonly", "readonly"); }
-      box.appendChild(field);
+      if (o.field !== false) box.appendChild(field);                     // field: false = simple confirmation (OK renvoie "")
       const row = el("div", "display:flex;gap:10px;justify-content:flex-end;");
       const mkBtn = (label, primary, onClick) => {
         const b = el("button", `min-height:52px;min-width:120px;padding:0 20px;border-radius:10px;font:bold 17px system-ui;border:2px solid ${primary ? "#00CFFF" : "#5a6c80"};background:${primary ? "#06425a" : "#0a1522"};color:#e8fbff;`, label);
@@ -38,13 +38,13 @@ export function createTextModal(doc) {
         return b;
       };
       if (o.cancelLabel !== null) row.appendChild(mkBtn(o.cancelLabel || "Annuler", false, () => close(null)));
-      row.appendChild(mkBtn(o.okLabel || "OK", true, () => close(field.value)));
+      row.appendChild(mkBtn(o.okLabel || "OK", true, () => close(o.field === false ? "" : field.value)));
       box.appendChild(row);
       root.appendChild(box);
       root.addEventListener("keydown", (e) => { if (e.key === "Escape") close(null); else if (e.key === "Enter" && !o.multiline) close(field.value); });
       doc.body.appendChild(root);
       open = { resolve, root, field };
-      if (field.focus) field.focus();
+      if (o.field !== false && field.focus) field.focus();
       if (o.readOnly && field.select) field.select();
     });
   }

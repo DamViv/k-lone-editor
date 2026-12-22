@@ -7,8 +7,9 @@
 // PLATE), départ unique (entry), sortie (exit). Tout le reste est DESSINÉ (cadre étiqueté), conservé tel quel et signalé
 // « non modifiable pour l'instant ».
 
-import { ROBOT_W, ROBOT_H } from "../../core/constants.js";
+import { ROBOT_W, ROBOT_H, LOGICAL_H } from "../../core/constants.js";
 import { DEFAULT_START_ON, stationsCanStart } from "../../core/loader.js";
+import { valueState } from "./rules.js";
 
 /** Tailles par défaut (px). Robot et sortie : celles du jeu ; bouton : celle de l'éditeur du téléphone. */
 export const ROBOT_SIZE = Object.freeze({ w: ROBOT_W / 16, h: ROBOT_H / 16 });
@@ -51,7 +52,7 @@ const fail = (m) => { throw new EditError(m); };
 
 /**
  * Référence d'un élément : {kind:"terrain", i} | {kind:"trap", id} | {kind:"plate", id} | {kind:"entry"} | {kind:"exit"}
- * | {kind:"station", id} | {kind:"squad", i} | {kind:"checkpoint", id} (étape 4d)
+ * | {kind:"station", id} | {kind:"squad", i} | {kind:"checkpoint", id} (étape 4d) | {kind:"view"} (la vue fixe, unique)
  * | {kind:"other", family, i} (élément non modifiable : family = champ du niveau).
  * @param {Object|null} a
  * @param {Object|null} b
@@ -101,6 +102,7 @@ export function isEditable(doc, ref) {
   if (ref.kind === "exit") return isRect(doc.exit);
   if (ref.kind === "station" || ref.kind === "squad") { const e = findIn(doc, ref); return !!e && typeof e.x === "number" && typeof e.y === "number"; }
   if (ref.kind === "checkpoint") { const e = findIn(doc, ref); return !!e && isRect(e.rect) && !!e.spawn && typeof e.spawn.x === "number" && typeof e.spawn.y === "number"; }
+  if (ref.kind === "view") return isRect(doc.view);
   return false;
 }
 
@@ -139,19 +141,51 @@ export function elementsOf(doc) {
   return out;
 }
 
+// ---------------------------------------------------------------- vue fixe (sélectionnable depuis le 22/12/2026)
+// La vue fixe n'est PAS dans elementsOf : c'est un cadre qui couvre souvent tout l'écran, pas un objet (les contrôles de
+// design et la largeur du monde ne la comptent pas comme un élément). Elle se sélectionne par son BORD ou par son
+// ÉTIQUETTE « Vue fixe » (coin haut-gauche), jamais par l'intérieur : cliquer dans le cadre atteint les objets.
+
+/** Étiquette « Vue fixe » (px d'écran), au coin haut-gauche du cadre (dessinée par src/editor/view.js) : elle sélectionne la vue fixe. */
+export const VIEW_TAG = Object.freeze({ w: 150, h: 20 });
+/** Demi-épaisseur (px d'écran) de la bande du BORD de la vue fixe qui la sélectionne. */
+export const VIEW_EDGE_PX = 6;
+/** Taille minimale de la vue fixe (règle view-bounds du chargeur). */
+const VIEW_MIN = Object.freeze({ w: 160, h: 90 });
+
+/**
+ * Éléments SÉLECTIONNABLES : ceux d'elementsOf, puis la vue fixe si elle existe (pour la sélection, son cadre, ses réglages).
+ * @param {Object} doc
+ */
+export function selectableOf(doc) {
+  const out = elementsOf(doc);
+  if (isRect(doc.view)) out.push({ ref: { kind: "view" }, kind: "view", rect: doc.view, label: "Vue fixe", editable: true });
+  return out;
+}
+
 /**
  * Élément sous un point (le plus haut dans l'ordre de dessin ; à égalité de profondeur, le plus petit).
+ * La vue fixe : par son étiquette (avant tout le reste), ou par son bord (après les objets, qui gardent la priorité).
  * @param {Object} doc
  * @param {number} x
  * @param {number} y
  * @param {number} [tol] marge (px du monde) pour attraper les éléments fins
+ * @param {number} [px] 1 px d'écran en px du monde (1 / zoom) : taille de l'étiquette et du bord de la vue fixe
  * @returns {Object|null} référence
  */
-export function hitTest(doc, x, y, tol = 0) {
+export function hitTest(doc, x, y, tol = 0, px = 1) {
+  const v = isRect(doc.view) ? doc.view : null;
+  if (v && x >= v.x && x <= v.x + VIEW_TAG.w * px && y >= v.y && y <= v.y + VIEW_TAG.h * px) return { kind: "view" };
   const els = elementsOf(doc);
   for (let k = els.length - 1; k >= 0; k--) {
     const r = els[k].rect;
     if (x >= r.x - tol && x <= r.x + r.w + tol && y >= r.y - tol && y <= r.y + r.h + tol) return els[k].ref;
+  }
+  if (v) {
+    const b = Math.max(tol, VIEW_EDGE_PX * px);
+    const outer = x >= v.x - b && x <= v.x + v.w + b && y >= v.y - b && y <= v.y + v.h + b;
+    const inner = x > v.x + b && x < v.x + v.w - b && y > v.y + b && y < v.y + v.h - b;
+    if (outer && !inner) return { kind: "view" };
   }
   return null;
 }
@@ -162,12 +196,26 @@ export function hitTest(doc, x, y, tol = 0) {
  * @param {Object} ref
  */
 export function rectOf(doc, ref) {
-  const e = elementsOf(doc).find((el) => sameRef(el.ref, ref));
+  const e = selectableOf(doc).find((el) => sameRef(el.ref, ref));
   return e ? { ...e.rect } : null;
 }
 
-/** L'élément se redimensionne-t-il (poignées) ? Blocs, pointes, portes. */
-export const isResizable = (doc, ref) => isEditable(doc, ref) && (ref.kind === "terrain" || ref.kind === "trap" || ref.kind === "trigger" || ref.kind === "purge");
+/** L'élément se redimensionne-t-il (poignées) ? Blocs, pièges, déclencheurs, zones de purge, vue fixe. */
+export const isResizable = (doc, ref) => isEditable(doc, ref) && (ref.kind === "terrain" || ref.kind === "trap" || ref.kind === "trigger" || ref.kind === "purge" || ref.kind === "view");
+
+/**
+ * Nouvelle vue fixe : taille bornée (160 × 90 au moins, 720 de haut au plus), BAS collé à 720, dans la largeur du monde ;
+ * puis la règle view-bounds du cœur commun. Le y demandé est ignoré (le chargeur exige le bas sur 720).
+ */
+function placeView(doc, r) {
+  const h = Math.min(LOGICAL_H, Math.max(VIEW_MIN.h, r.h)), w = Math.min(doc.width || Infinity, Math.max(VIEW_MIN.w, r.w));
+  const v = { x: Math.max(0, Math.min(r.x, (doc.width || Infinity) - w)), y: LOGICAL_H - h, w, h };
+  const st = valueState(doc, "view", v);
+  if (!st.ok) fail(st.reasons.join(" "));
+  const o = doc.view;
+  if (o.x === v.x && o.y === v.y && o.w === v.w && o.h === v.h) return doc;
+  return { ...clone(doc), view: v };
+}
 
 /**
  * Un élément de taille fixe POSÉ (départ, bouton, sortie) s'aimante par le BORD QUI TOUCHE son appui : le bas au sol, le haut
@@ -391,6 +439,7 @@ function boxIn(n, ref) {
  */
 export function moveTo(doc, ref, x, y) {
   requireEditable(doc, ref);
+  if (ref.kind === "view") return placeView(doc, { ...doc.view, x });             // bas toujours collé à 720
   const n = clone(doc), b = boxIn(n, ref);
   if (b.x === x && b.y === y) return doc;
   if (ref.kind === "checkpoint") { const c = findIn(n, ref); c.spawn.x += x - b.x; c.spawn.y += y - b.y; }   // le robot réimprimé suit sa zone
@@ -406,6 +455,7 @@ export function resizeTo(doc, ref, r) {
   requireEditable(doc, ref);
   if (!isResizable(doc, ref)) fail("Cet élément garde sa taille.");
   checkRect(r);
+  if (ref.kind === "view") return placeView(doc, r);
   const n = clone(doc), b = boxIn(n, ref);
   if (b.x === r.x && b.y === r.y && b.w === r.w && b.h === r.h) return doc;
   Object.assign(b, rect4(r));
@@ -475,6 +525,7 @@ export function removeRef(doc, ref) {
     n.plates = n.plates.filter((p) => p.id !== ref.id);
   } else if (ref.kind === "entry") delete n.entry;
   else if (ref.kind === "exit") delete n.exit;
+  else if (ref.kind === "view") delete n.view;                                     // la caméra suit de nouveau le robot
   else if (ref.kind === "station") {
     const rest = n.stations.filter((s) => s.id !== ref.id);
     if (!rest.length) fail("Il reste au moins une station : pour revenir au départ unique, changez le mode de départ (réglages du niveau).");
@@ -505,6 +556,7 @@ export function removeRef(doc, ref) {
 export function duplicateRef(doc, ref, dx, dy) {
   requireEditable(doc, ref);
   if (ref.kind === "entry" || ref.kind === "exit") fail("Le départ et la sortie sont uniques.");
+  if (ref.kind === "view") fail("La vue fixe est unique.");
   if (ref.kind === "station" || ref.kind === "squad" || ref.kind === "checkpoint") fail("Posez-en un nouveau avec son outil (ses réglages dépendent du reste du niveau).");
   const n = clone(doc);
   if (ref.kind === "terrain") { const r = { ...n.terrain[ref.i] }; r.x += dx; r.y += dy; n.terrain.push(r); return { doc: n, ref: { kind: "terrain", i: n.terrain.length - 1 } }; }

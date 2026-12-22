@@ -115,7 +115,7 @@ test("installNative : branche Retour, pause et passage en arrière-plan ; Retour
   const ui = { mode: "play", menu: false, toasts: [] };
   const app = { getMode: () => ui.mode, isMenuOpen: () => ui.menu, openMenu: () => { ui.menu = true; }, toast: (t) => ui.toasts.push(t) };
   installNative(win, plugins, app, { flush: () => {} });
-  assert.deepEqual(Object.keys(handlers).sort(), ["appStateChange", "backButton", "pause"]);
+  assert.deepEqual(Object.keys(handlers).sort(), ["appStateChange", "appUrlOpen", "backButton", "pause"]);
   handlers.backButton({ canGoBack: false }); assert.deepEqual(sent, ["Escape"]);
   handlers.appStateChange({ isActive: true }); assert.equal(ui.menu, false, "retour au premier plan : rien");
   handlers.appStateChange({ isActive: false }); assert.equal(ui.menu, true, "arrière-plan : pause");
@@ -147,7 +147,7 @@ test("démarrage Android : la sauvegarde est CHARGÉE AVANT la création de l'ap
   assert.deepEqual(order.filter((x) => x !== "get").slice(0, 2), ["createApp", "start"]);
   assert.ok(order.indexOf("createApp") > order.lastIndexOf("get"), "toutes les lectures Preferences sont finies avant createApp : " + order.join(","));
   assert.equal(createSave(received.storage).isDone("mvp-01"), true, "l'appli voit la progression sauvegardée dès son premier dessin");
-  assert.deepEqual(Object.keys(handlers).sort(), ["appStateChange", "backButton", "pause"]);
+  assert.deepEqual(Object.keys(handlers).sort(), ["appStateChange", "appUrlOpen", "backButton", "pause"]);
 });
 
 test("bouton Retour dans le MENU DE PAUSE : il le referme (Échap) au lieu de proposer de quitter ; dans l'écran des niveaux : 1er appui prévient, 2e quitte", () => {

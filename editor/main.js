@@ -8,6 +8,8 @@
 // panneaux) aux opérations pures du cœur.
 
 import { formatLevel, parseLevelFile, isPersoId } from "../src/editor/core/io.js";
+import { makeLevelLink, QR_MAX_CHARS } from "../src/editor/core/share.js";
+import { drawQr } from "./qr.js";
 import { STATUS, checkLevel, verify, displayStatus, gameplayKey, saveCheck } from "../src/editor/core/status.js";
 import { emptyLevel, newLevelId } from "../src/editor/core/doc.js";
 import {
@@ -283,7 +285,7 @@ canvas.addEventListener("pointerdown", (e) => {
       const r = rectOf(d, selection), h = view.handleAt(r, s.x, s.y);
       if (h) { drag = { type: "resize", ref: selection, handle: h, orig: r, base: d, start: w, s0: s, moved: false }; return; }
     }
-    const hit = hitTest(d, w.x, w.y, tol);
+    const hit = hitTest(d, w.x, w.y, tol, 1 / view.cam.zoom);
     selection = hit;
     if (hit && isEditable(d, hit)) { const r = rectOf(d, hit); drag = { type: "move", ref: hit, start: w, s0: s, moved: false, orig: { x: r.x, y: r.y }, base: d }; }
     else if (hit) say("Élément non modifiable pour l'instant : conservé tel quel.", "warn");
@@ -292,7 +294,7 @@ canvas.addEventListener("pointerdown", (e) => {
   }
   if (DRAW_TOOLS.has(tool)) { drag = { type: "draw", kind: tool, x0: snap(w.x), y0: snap(w.y), x1: snap(w.x), y1: snap(w.y) }; requestDraw(); return; }
   if (CLICK_TOOLS.has(tool)) { run(() => applyClickTool(d, tool, w, step(), surfaceReach(view.cam.zoom))); return; }   // (outils à pose par clic : src/editor/core/tools.js)
-  if (tool === "link") linkClick(hitTest(d, w.x, w.y, tol));
+  if (tool === "link") linkClick(hitTest(d, w.x, w.y, tol, 1 / view.cam.zoom));
 });
 canvas.addEventListener("pointermove", (e) => {
   const s = screenPt(e), w = view.toWorld(s.x, s.y);
@@ -319,7 +321,7 @@ function endDrag() {
     else refresh();
   } else if (dr.type === "draw") {
     const r = draftRect(dr);                                             // clic seul : taille par défaut (vue fixe : un écran entier)
-    if (run(() => applyDrawTool(history.doc, dr.kind, r, step(), surfaceReach(view.cam.zoom))) && dr.kind === "view") say("Vue fixe posée (bas collé à 720). Panneau de droite pour la retirer.", "good");
+    if (run(() => applyDrawTool(history.doc, dr.kind, r, step(), surfaceReach(view.cam.zoom))) && dr.kind === "view") say("Vue fixe posée (bas collé à 720). Cliquez son bord ou son étiquette pour la sélectionner (déplacer, redimensionner, Suppr).", "good");
   } else requestDraw();
 }
 canvas.addEventListener("pointerup", endDrag);
@@ -606,6 +608,20 @@ async function copyText() {
   }
 }
 
+/** QR POUR LE TÉLÉPHONE : le niveau (solution déclarée comprise) en lien klone://import compressé, affiché en grand QR. */
+async function qrForPhone() {
+  const c = prepareExport();
+  if (!c) return;
+  if (c.warning && !window.confirm(`${c.warning}\nExporter quand même ?`)) { say("Export annulé.", "warn"); return; }   // comme « Copier le texte »
+  let r;
+  try { r = await makeLevelLink(history.doc); } catch (e) { say("QR impossible (compression indisponible dans ce navigateur) : utilisez « Copier le texte ».", "bad"); return; }
+  if (!r.ok) { say(r.error, "bad"); return; }
+  const side = Math.min(window.innerWidth * 0.9, window.innerHeight - 260, 820);
+  const q = drawQr($("qr-canvas"), r.link, Math.max(240, side));
+  $("qr-info").textContent = `« ${history.doc.name} » : ${r.chars} caractères compressés (au plus ${QR_MAX_CHARS}), QR version ${q.version}. État : ${c.state}.`;
+  $("dlg-qr").showModal();
+}
+
 // ---------------------------------------------------------------- démarrage
 
 async function start() {
@@ -665,6 +681,7 @@ async function start() {
   $("btn-save").addEventListener("click", save);
   $("btn-save").textContent = relay ? "Enregistrer dans levels/perso/ (Ctrl+S)" : "Enregistrer : télécharger (Ctrl+S)";
   $("btn-copy").addEventListener("click", copyText);
+  $("btn-qr").addEventListener("click", qrForPhone);
   $("btn-text").addEventListener("click", () => { $("preview").textContent = formatLevel(history.doc); $("dlg-text").showModal(); });
   $("btn-undo").addEventListener("click", undo);
   $("btn-redo").addEventListener("click", redo);
