@@ -296,8 +296,8 @@ test("palette : un niveau à stations grise le départ avec sa raison ; un nivea
 /** Copie de src/core + src/editor/core avec UN défaut dans `file` ; renvoie les modules rules et options. */
 async function mutant(name, file, from, to) {
   const root = path.join(TMP, name, "src");
-  fs.cpSync(path.join(SRC, "core"), path.join(root, "core"), { recursive: true });
-  fs.cpSync(path.join(SRC, "editor", "core"), path.join(root, "editor", "core"), { recursive: true });
+  fs.cpSync(path.join(SRC, "core"), path.join(root, "core"), { recursive: true, filter: (p) => !/\.mutant-/.test(p) })   // (copies mutantes posées un instant par d'autres tests en parallèle);
+  fs.cpSync(path.join(SRC, "editor", "core"), path.join(root, "editor", "core"), { recursive: true, filter: (p) => !/\.mutant-/.test(p) })   // (copies mutantes posées un instant par d'autres tests en parallèle);
   const f = path.join(root, "editor", "core", file), src = fs.readFileSync(f, "utf8").replace(/\r\n/g, "\n");
   assert.equal(src.split(from).length, 2, `défaut « ${name} » : motif absent ou multiple dans ${file}`);
   fs.writeFileSync(f, src.replace(from, to));

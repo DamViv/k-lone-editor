@@ -132,9 +132,9 @@ test("téléphone : stockage inchangé : clé neon-sacrifice:custom:v1, format {
 /** Copie de src/core, src/editor et src/platform/custom.js avec UN défaut ; renvoie { IO, C }. */
 async function mutant(name, rel, from, to) {
   const root = path.join(TMP, name, "src");
-  fs.cpSync(path.join(SRC, "core"), path.join(root, "core"), { recursive: true });
+  fs.cpSync(path.join(SRC, "core"), path.join(root, "core"), { recursive: true, filter: (p) => !/\.mutant-/.test(p) })   // (copies mutantes posées un instant par d'autres tests en parallèle);
   fs.cpSync(path.join(SRC, "editor"), path.join(root, "editor"), { recursive: true, filter: (p) => !/\.mutant-/.test(p) });   // (copies mutantes d'autres tests en parallèle)
-  fs.mkdirSync(path.join(root, "platform"), { recursive: true });
+  fs.mkdirSync(path.join(root, "platform"), { recursive: true, filter: (p) => !/\.mutant-/.test(p) })   // (copies mutantes posées un instant par d'autres tests en parallèle);
   fs.copyFileSync(path.join(SRC, "platform", "custom.js"), path.join(root, "platform", "custom.js"));
   const f = path.join(root, ...rel.split("/")), src = fs.readFileSync(f, "utf8").replace(/\r\n/g, "\n");
   assert.equal(src.split(from).length, 2, `défaut « ${name} » : motif absent ou multiple dans ${rel}`);

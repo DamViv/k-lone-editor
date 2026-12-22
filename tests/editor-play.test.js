@@ -101,8 +101,8 @@ test("essai de l'éditeur PC : la solution gagne, et aucun « NIVEAU TERMINÉ »
 /** Copie de src/ et editor/play.js avec UN défaut ; renvoie l'URL de play.js copié. */
 function mutant(name, rel, from, to) {
   const root = path.join(TMP, name);
-  fs.cpSync(path.join(ROOT, "src"), path.join(root, "src"), { recursive: true });
-  fs.mkdirSync(path.join(root, "editor"), { recursive: true });
+  fs.cpSync(path.join(ROOT, "src"), path.join(root, "src"), { recursive: true, filter: (p) => !/\.mutant-/.test(p) })   // (copies mutantes posées un instant par d'autres tests en parallèle);
+  fs.mkdirSync(path.join(root, "editor"), { recursive: true, filter: (p) => !/\.mutant-/.test(p) })   // (copies mutantes posées un instant par d'autres tests en parallèle);
   fs.copyFileSync(path.join(ROOT, "editor", "play.js"), path.join(root, "editor", "play.js"));
   const f = path.join(root, ...rel.split("/")), src = fs.readFileSync(f, "utf8").replace(/\r\n/g, "\n");
   assert.equal(src.split(from).length, 2, `défaut « ${name} » : motif absent ou multiple dans ${rel}`);

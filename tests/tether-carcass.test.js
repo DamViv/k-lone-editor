@@ -34,7 +34,7 @@ test.after(() => { for (const d of MUTANT_DIRS) fs.rmSync(d, { recursive: true, 
 async function mutant(name, patches) {
   const dir = path.join(os.tmpdir(), `klone-mutant-${process.pid}-${name}`);
   fs.rmSync(dir, { recursive: true, force: true });
-  fs.cpSync(CORE, dir, { recursive: true });
+  fs.cpSync(CORE, dir, { recursive: true, filter: (p) => !/\.mutant-/.test(p) })   // (copies mutantes posées un instant par d'autres tests en parallèle);
   MUTANT_DIRS.push(dir);
   for (const [file, from, to] of patches) {
     const p = path.join(dir, file), src = fs.readFileSync(p, "utf8").replace(/\r\n/g, "\n");   // fins de ligne Windows
