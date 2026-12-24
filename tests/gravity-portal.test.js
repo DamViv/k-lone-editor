@@ -132,11 +132,11 @@ test("portail : plusieurs robots = vitesse horizontale gardée ; un seul robot =
 });
 
 // ---------------------------------------------------------------- chargement
-test("portail : permis avec plusieurs robots ; refusé avec les boucles et avec le fil, messages clairs", () => {
+test("portail : permis avec plusieurs robots et avec le fil (relais) ; refusé avec les boucles, message clair", () => {
   assert.doesNotThrow(() => REAL.buildLevel(room()));
   const st = { stations: [{ id: "A", x: 100, y: 600, bodies: ["RUNNER"], pre: "RUNNER" }], budget: { total: 2 } };
   const noSquad = room(st); delete noSquad.squad; delete noSquad.entry; delete noSquad.roster;
   assert.doesNotThrow(() => REAL.buildLevel(noSquad));
   assert.throws(() => REAL.buildLevel(room({ loops: { maxTicks: 120 } })), /loops : portails refusés avec les boucles/);
-  assert.throws(() => REAL.buildLevel({ ...noSquad, tether: { length: 300 } }), /tether : portails refusés avec le fil/);
+  assert.doesNotThrow(() => REAL.buildLevel({ ...noSquad, tether: { length: 300 } }), "fil + portails : le portail est un relais du fil");
 });

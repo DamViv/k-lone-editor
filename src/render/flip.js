@@ -21,7 +21,7 @@ function flipBody(b) {
   if (!b) return b;
   const o = { ...b, y: H16 - b.y - b.h, vy: -(b.vy || 0) };
   if (b.loop) o.loop = { ...b.loop, p: b.loop.p.map((v, i) => (i % 2 ? H16 - v - b.h : v)) };
-  if (b.wrap) o.wrap = b.wrap.map(([c, s]) => [c, -s]);                 // un miroir inverse le sens de rotation
+  if (b.wrap) o.wrap = b.wrap.map((w) => (w.length === 3 ? w.slice() : [w[0], -w[1]]));   // un miroir inverse le sens de rotation (un relais de portail reste tel quel)
   return o;
 }
 

@@ -30,6 +30,12 @@
 //    station (`tie`, `wrap`), même tuée au sol. Règle MÉCANIQUE, la même que pour un robot : poussée ou portée, elle s'arrête au
 //    bout de son fil comme contre un mur, axe par axe (tetherDx / tetherDy, arrêt net) ; une chute arrêtée par le fil sans appui
 //    devient un balancement (`swing`), puis elle est figée (`hung`) : elle est alors RETENUE (règles ci-dessus).
+//  - PORTAIL = RELAIS DU FIL (22/12/2026, décision de l'utilisateur, docs/ETUDE-FIL.md §1 point 4) : un corps à fil qui traverse
+//    un portail ne coupe pas son fil. Le fil va de la station au CENTRE de la pastille d'entrée, puis repart du CENTRE de la
+//    pastille de sortie jusqu'au corps ; sa longueur est la SOMME des tronçons (le saut entrée → sortie compte 0). Le relais est
+//    une entrée de `wrap` à TROIS nombres [pastille d'entrée, pastille de sortie, 0] (un coin en a deux : [coin, sens ±1]).
+//    Repasser en sens inverse par la même paire (retour, ou renvoi d'une arrivée bloquée) retire le relais. Un portail dont
+//    l'arrivée laisserait le fil trop long ne s'ouvre pas (relayFits, gates.js).
 
 import { TETHER_SLOW_PCT, TETHER_FLOOR_DIV, ROBOT_W, ROBOT_H } from "./constants.js";
 
@@ -206,9 +212,10 @@ function inTri(q, a, b, c) {
  */
 export function advanceWrap(level, A, wrap, P0, P1) {
   const C = level.tether.corners, rects = level.tether.rects, pv = wrap.slice();
-  const pt = (k) => (k >= 0 ? C[pv[k][0]] : A);
+  const pt = (k) => (k >= 0 ? wrapPoint(level, pv[k]) : A);
   while (pv.length) {
     const k = pv[pv.length - 1];
+    if (isRelay(k)) break;                                   // un relais (portail) ne se déroule pas : il se retire en repassant le portail
     if (k[1] * cross(pt(pv.length - 2), C[k[0]], P1.x, P1.y) < 0) pv.pop(); else break;
   }
   for (let guard = 0; guard < 8; guard++) {
@@ -230,11 +237,85 @@ export function advanceWrap(level, A, wrap, P0, P1) {
   return pv;
 }
 
-/** Longueur du fil réel : accroche → coins enroulés → P (somme de tronçons entiers). */
+/** Entrée de `wrap` qui est un RELAIS de portail ([entrée, sortie, 0]) et non un coin ([coin, sens]). */
+const isRelay = (w) => w.length === 3;
+/** Centre de la pastille du piège n°i (1/16 px) : là où le fil s'arrête (entrée) et repart (sortie). */
+const padCenter = (level, i) => { const r = level.traps[i].rect; return { x: r.x + r.w / 2, y: r.y + r.h / 2 }; };
+/** Point d'où repart le fil après une entrée de `wrap` : le coin, ou le centre de la pastille de SORTIE d'un relais. */
+const wrapPoint = (level, w) => (isRelay(w) ? padCenter(level, w[1]) : level.tether.corners[w[0]]);
+
+/** Longueur du fil réel : accroche → coins enroulés et relais → P (somme de tronçons entiers ; un saut de portail compte 0). */
 function wrapLength(level, A, wrap, P) {
   let L = 0, q = A;
-  for (const [i] of wrap) { const c = level.tether.corners[i]; L += dist(q, c); q = c; }
+  for (const w of wrap) {
+    L += dist(q, isRelay(w) ? padCenter(level, w[0]) : level.tether.corners[w[0]]);
+    q = wrapPoint(level, w);
+  }
   return L + dist(q, P);
+}
+
+/**
+ * Points du fil réel (accroche → coins → [entrée | sortie] → … → P) et indices des SAUTS : path[k] → path[k+1] n'est pas dessiné
+ * (entrée → sortie d'un portail).
+ */
+function wrapPath(level, A, wrap, P) {
+  const path = [A], jumps = [];
+  for (const w of wrap) {
+    if (isRelay(w)) { path.push(padCenter(level, w[0])); jumps.push(path.length - 1); path.push(padCenter(level, w[1])); }
+    else path.push(level.tether.corners[w[0]]);
+  }
+  path.push(P);
+  return { path, jumps };
+}
+
+/**
+ * Coins enroulés et relais d'un corps qui va de son centre actuel (celui du début du tick) au centre de la pastille `from`, puis
+ * saute à celle de `to` : le relais est AJOUTÉ, ou RETIRÉ s'il est le dernier et que c'est le même portail pris en sens inverse.
+ */
+function relayWrap(state, level, A, b, from, to) {
+  const w = advanceWrap(level, A, b.wrap || [], startOf(state, b), padCenter(level, from)), last = w[w.length - 1];
+  if (last && isRelay(last) && last[0] === to && last[1] === from) w.pop(); else w.push([from, to, 0]);
+  return w;
+}
+
+/**
+ * PORTAIL = RELAIS : le fil d'un corps qui passerait du portail `from` au portail `to` et arriverait en (x, y) tiendrait-il dans
+ * sa longueur ? Corps sans fil : oui.
+ * @param {Object} state
+ * @param {Object} level
+ * @param {Object} b
+ * @param {number} from Index du piège d'entrée.
+ * @param {number} to Index du piège de sortie.
+ * @param {number} x
+ * @param {number} y
+ * @returns {boolean}
+ */
+export function relayFits(state, level, b, from, to, x, y) {
+  const A = anchorOf(state, level, b);
+  if (!A) return true;
+  const w = relayWrap(state, level, A, b, from, to), P = centerAt(b, x, y);
+  const out = advanceWrap(level, A, w, padCenter(level, to), P);
+  return wrapLength(level, A, out, P) <= tetherLength(state, level, b);
+}
+
+/**
+ * PORTAIL = RELAIS : à appeler JUSTE APRÈS avoir déplacé un corps de la pastille `from` à celle de `to` (téléportation, ou renvoi
+ * d'une arrivée bloquée avec from/to inversés) : son fil gagne (ou perd) le relais, et le reste du tick part du centre de la
+ * pastille de sortie. Corps sans fil : rien.
+ * @param {Object} state
+ * @param {Object} level
+ * @param {Object} b
+ * @param {number} from
+ * @param {number} to
+ */
+export function tetherWarp(state, level, b, from, to) {
+  const A = anchorOf(state, level, b);
+  if (!A) return;
+  const w = relayWrap(state, level, A, b, from, to);
+  if (w.length) b.wrap = w; else delete b.wrap;
+  let m = tickStart.get(state);
+  if (!m) { m = new Map(); tickStart.set(state, m); }
+  m.set(b.id, padCenter(level, to));
 }
 
 // Mémoire PASSAGÈRE du tick en cours (hors état, jamais clonée ni hachée) : centre de chaque robot au DÉBUT du tick, pour
@@ -332,22 +413,23 @@ const lenAt = (state, level, A, b, x, y) => routeAt(state, level, A, b, x, y).le
 export function swingRoute(state, level, b, x, y) {
   const A = anchorOf(state, level, b);
   if (!A) return null;
-  const r = routeAt(state, level, A, b, x, y), pivot = r.wrap.length ? level.tether.corners[r.wrap[r.wrap.length - 1][0]] : A;
+  const r = routeAt(state, level, A, b, x, y), pivot = r.wrap.length ? wrapPoint(level, r.wrap[r.wrap.length - 1]) : A;
   return { len: r.len, pivot, fixed: r.len - dist(pivot, centerAt(b, x, y)) };
 }
 
 /**
- * Fil réel actuel d'un robot : points accroche → coins enroulés → centre, et longueur (null : pas de fil). Rendu et tests.
+ * Fil réel actuel d'un robot : points accroche → coins enroulés (et centres des portails traversés) → centre, longueur, et
+ * `jumps` : indices k où path[k] → path[k+1] est un SAUT de portail (non dessiné). null : pas de fil. Rendu et tests.
  * @param {Object} state
  * @param {Object} level
  * @param {Object} body
- * @returns {{len:number, path:{x:number,y:number}[], wrap:number[][]}|null}
+ * @returns {{len:number, path:{x:number,y:number}[], jumps:number[], wrap:number[][]}|null}
  */
 export function ropeRoute(state, level, body) {
   const A = anchorOf(state, level, body);
   if (!A) return null;
-  const r = routeAt(state, level, A, body, body.x, body.y);
-  return { len: r.len, wrap: r.wrap, path: [A, ...r.wrap.map(([i]) => level.tether.corners[i]), centerAt(body, body.x, body.y)] };
+  const r = routeAt(state, level, A, body, body.x, body.y), p = wrapPath(level, A, r.wrap, centerAt(body, body.x, body.y));
+  return { len: r.len, wrap: r.wrap, path: p.path, jumps: p.jumps };
 }
 
 /**

@@ -94,3 +94,23 @@ test("défaut réintroduit : sans la sélection de la vue fixe dans hitTest (le 
   const { fails } = everyoneSelectableAndRemovable(M);
   assert.equal(fails.length, 1); assert.match(fails[0], /^Vue fixe : clic/);
 });
+
+test("outil Détecteur (22/12/2026) : un tracé pose un DÉTECTEUR (clic seul : faisceau 6 × 120), accepté par le chargeur, redimensionnable, qui ne se colle pas au sol ; défaut réintroduit vu", async () => {
+  const { applyDrawTool } = await import("../src/editor/core/tools.js");
+  const { TOOLS } = await import("../src/editor/core/options.js");
+  const { checkLevel } = await import("../src/editor/core/status.js");
+  assert.equal(TOOLS.find((t) => t.id === "detector").family, "mechanisms");
+  const d = { id: "perso-det", name: "Détecteur", width: 1280, entry: { x: 100, y: 640 }, exit: { x: 1100, y: 600, w: 40, h: 80 }, terrain: [{ x: 0, y: 680, w: 1280, h: 40 }], traps: [], plates: [{ id: "bouton1", rect: { x: 300, y: 674, w: 30, h: 6 }, links: [] }] };
+  const a = applyDrawTool(d, "detector", { x: 200, y: 400, w: 0, h: 0 });
+  const p = a.doc.plates.find((x) => x.id === a.ref.id);
+  assert.deepEqual({ kind: p.kind, rect: p.rect, links: p.links }, { kind: "DETECTOR", rect: { x: 200, y: 400, w: 6, h: 120 }, links: [] });
+  assert.match(p.id, /^detecteur/);
+  assert.equal(checkLevel(a.doc).errors.join(" ; "), "");
+  assert.equal(E.isResizable(a.doc, a.ref), true);
+  assert.equal(E.surfaceSides(a.doc, a.ref), null);
+  assert.equal(E.isResizable(d, { kind: "plate", id: "bouton1" }), false, "un bouton garde sa taille");
+  const b = applyDrawTool(d, "detector", { x: 200, y: 300, w: 120, h: 6 });
+  assert.deepEqual(b.doc.plates.find((x) => x.id === b.ref.id).rect, { x: 200, y: 300, w: 120, h: 6 }, "tracé : la taille tracée");
+  const M = await srcMutant("src/editor/core/edit.js", [['  if (kind === "detector") {', '  if (kind === "detector-off") {']]);
+  assert.throws(() => M.addRect(d, "detector", { x: 200, y: 400, w: 6, h: 120 }), /inconnu/, "sans la branche : refusé (vu)");
+});

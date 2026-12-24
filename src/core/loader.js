@@ -13,8 +13,8 @@
 //            targetPriority?,spawnSafeRadius?,activation?,moveAxis?,firesTriggers?}],
 //  roster ["RUNNER","SHIELD","ATTRACTOR"], startChassis, maxCarcasses (défaut 3), team? {mode:"ORDERED"|"FREE", bodies[1..8]} (équipe finie), view? {x,y,w,h} (vue fixe, px ; bas = 720), squad? [{chassis,x,y}] (robots vivants en veille),
 //  stations? [{id,x,y,bodies[1..4],pre?,unlock?}] + budget {total, per?{chassis:n}} (STATIONS d'impression, docs/ETUDE-STATIONS.md ; remplacent entry, roster, team, squad),
-//  loops? {maxTicks?} (BOUCLES REC / REPLAY, docs/ETUDE-BOUCLES.md : exige squad ou stations ; maxTicks de 30 à 600, 180 par défaut),
-//  tether? {length} (FIL, docs/ETUDE-FIL.md : exige stations ; refuse loops, portails, inverseurs, gravité ; length en px de 40 à 2000),
+//  loops? {maxTicks?} (BOUCLES REC / REPLAY, docs/ETUDE-BOUCLES.md : un seul robot permis, REC y est refusé ; maxTicks de 30 à 600, 180 par défaut),
+//  tether? {length} (FIL, docs/ETUDE-FIL.md : exige stations ; refuse la gravité programmée ; boucles permises ; un portail est un relais du fil ; length en px de 40 à 2000),
 //  plates[].minMass (plaque lourde), traps[DOOR].params.powerMode "ANY"|"ALL", traps[LASER].params.always,
 //  gravityEvents (réservé, section 6), tags, difficulty, sacrificesRequired, maxDurationS, declaredSolution.
 
@@ -39,7 +39,10 @@ export function padRests(terrain, r, up, tol = INVERTER_REST_TOL) {
   const cx = r.x + r.w / 2;
   return terrain.some((tr) => tr.ghost !== true && cx >= tr.x && cx <= tr.x + tr.w && Math.abs(up ? tr.y - (r.y + r.h) : tr.y + tr.h - r.y) <= tol);
 }
-const POWERABLE = ["DOOR", "LASER", "SPIKES", "PORTAL", "INVERTER"];   // pièges qu'une plaque de pression peut commander
+const POWERABLE = ["DOOR", "LASER", "SPIKES", "PORTAL", "INVERTER"];   // pièges à état actif / inactif qu'une plaque commande
+/** Ce qu'une plaque (bouton, interrupteur, détecteur) peut commander : les pièges à état, plus l'inverseur de gravité global
+ * (22/12/2026 : chaque enfoncement retourne la gravité, traps.js). */
+export const PLATE_TARGETS = [...POWERABLE, "GRAVITY_FLIP"];
 const BEHAVIORS = ["JANITOR", "WARDEN"];
 /** Façons dont un bouton agit sur un objet : MAINTENU (inverse l'état tant qu'il est enfoncé), ACTIVER / DÉSACTIVER (à l'enfoncement, l'état est mémorisé), BASCULER (chaque enfoncement l'inverse). */
 export const LINK_MODES = ["HOLD", "SET_ON", "SET_OFF", "TOGGLE"];
@@ -57,6 +60,45 @@ const ACTIVATIONS = ["ALWAYS", "TIMER", "TRIGGER"];
  *   La campagne reste STRICTE : une plaque sans piège y est presque toujours un oubli.
  * @returns {Object} Level
  */
+/** BULLES D'AIDE (24/12/2026) : au plus 10 par niveau, 80 caractères au plus chacune. */
+export const HINT_MAX = 10, HINT_TEXT_MAX = 80;
+/** Action qui fait disparaître une bulle d'aide (`until`). */
+export const HINT_UNTIL = ["move", "jump", "off"];
+/** Ce qui fait apparaître une bulle : `zone` (le robot dirigé y entre, par défaut) ou `button` (une plaque, un interrupteur ou un détecteur). */
+export const HINT_WHEN = ["zone", "button"];
+
+/**
+ * BULLES D'AIDE : lues et vérifiées ici, utilisées SEULEMENT par l'affichage (src/platform/hints.js) : la simulation ne les lit
+ * jamais (ni état, ni hash). Positions converties en 1/16 px comme le reste du niveau. Absent : aucune bulle (champ absent du niveau).
+ * Format : [{id, x, y, text, zone?:{x,y,w,h}, when?:"zone"|"button", button?:id de plaque, until?:"move"|"jump"|"off"}].
+ */
+function hintsOf(json, rect, num, plates, fail) {
+  if (json.hints === undefined) return null;
+  if (!Array.isArray(json.hints)) fail("hints doit être une liste");
+  if (json.hints.length > HINT_MAX) fail(`hints : ${HINT_MAX} bulles au plus`);
+  const seen = new Set();
+  return json.hints.map((h, i) => {
+    if (!h || typeof h !== "object") fail(`hints[${i}] : objet attendu`);
+    if (typeof h.id !== "string" || !h.id) fail(`hints[${i}] sans id`);
+    if (seen.has(h.id)) fail(`hints : id "${h.id}" en double`);
+    seen.add(h.id);
+    if (typeof h.text !== "string" || !h.text.trim()) fail(`bulle "${h.id}" : texte manquant`);
+    if (Array.from(h.text).length > HINT_TEXT_MAX) fail(`bulle "${h.id}" : texte de ${HINT_TEXT_MAX} caractères au plus`);
+    if (h.until !== undefined && !HINT_UNTIL.includes(h.until)) fail(`bulle "${h.id}" : until doit être ${HINT_UNTIL.join(", ")}`);
+    const when = h.when === undefined ? "zone" : h.when;
+    if (!HINT_WHEN.includes(when)) fail(`bulle "${h.id}" : when doit être ${HINT_WHEN.join(" ou ")}`);
+    const o = { id: h.id, x: px(num(h.x, `bulle "${h.id}".x`)), y: px(num(h.y, `bulle "${h.id}".y`)), text: h.text };
+    if (when === "zone") o.zone = rect(h.zone, `bulle "${h.id}".zone`);
+    else {
+      const k = plates.findIndex((p) => p.id === h.button);
+      if (k < 0) fail(`bulle "${h.id}" : le bouton "${h.button}" n'existe pas`);
+      o.button = k;
+    }
+    if (h.until !== undefined) o.until = h.until;
+    return o;
+  });
+}
+
 /** La sortie : un rectangle, éventuellement SUSPENDU au plafond (facing "DOWN") dans un niveau en antigravité. `rect` : l'aide de lecture des rectangles du chargeur. */
 function exitOf(e, rect, fail) {
   if (e && e.facing !== undefined && !["UP", "DOWN"].includes(e.facing)) fail("exit : facing doit être UP (au sol) ou DOWN (au plafond)");
@@ -217,7 +259,7 @@ export function buildLevel(json, opts = {}) {
     }
     if (t.type === "SPIKES" && params.facing !== undefined && !["UP", "DOWN"].includes(params.facing)) fail(`pointes "${t.id}" : facing doit être UP (au sol) ou DOWN (au plafond)`);
     if (t.type === "INVERTER") {
-      if (params.dir !== undefined && !["UP", "DOWN"].includes(params.dir)) fail(`inverseur "${t.id}" : dir doit être UP ou DOWN`);
+      if (params.dir !== undefined && !["UP", "DOWN"].includes(params.dir)) fail(`portail antigravité "${t.id}" : dir doit être UP ou DOWN`);
       params.dir = params.dir || "UP";
     }
     if (t.type in DEFAULT_START_ON) {
@@ -247,18 +289,18 @@ export function buildLevel(json, opts = {}) {
       const r = t.rect, cx = r.x + r.w / 2, up = t.params.dir === "UP";
       // PASTILLE POSÉE (20/12/2026, TOTAL et LOCAL) : elle repose sur un bloc solide sous son centre (sol pour UP, plafond pour
       // DOWN), à INVERTER_REST_TOL près ; une pastille flottante est refusée (un robot PORTÉ pourrait la toucher)
-      if (t.params.scope !== undefined && t.params.scope !== "TOTAL" && t.params.scope !== "LOCAL") fail(`inverseur "${t.id}" : scope inconnu "${t.params.scope}" (TOTAL : tout le niveau se retourne ; LOCAL : seuls le robot et ce qu'il porte)`);
+      if (t.params.scope !== undefined && t.params.scope !== "TOTAL" && t.params.scope !== "LOCAL") fail(`portail antigravité "${t.id}" : scope inconnu "${t.params.scope}" (TOTAL : tout le niveau se retourne ; LOCAL : seuls le robot et ce qu'il porte)`);
       const rests = padRests(terrain, r, up);
       if (!rests) fail(up
-        ? `inverseur "${t.id}" (x ${r.x / 16}, y ${r.y / 16}) : la pastille flotte. Pose-la SUR un bloc (bas de la pastille à y ${(r.y + r.h) / 16} contre le dessus d'un bloc, à 2 px près, sous son centre x ${cx / 16}) ou ajoute un bloc dessous.`
-        : `inverseur "${t.id}" (x ${r.x / 16}, y ${r.y / 16}) : la pastille flotte. Colle-la SOUS un bloc du plafond (haut de la pastille à y ${r.y / 16} contre le dessous d'un bloc, à 2 px près, au-dessus de son centre x ${cx / 16}) ou ajoute un bloc au-dessus.`);
+        ? `portail antigravité "${t.id}" (x ${r.x / 16}, y ${r.y / 16}) : la pastille flotte. Pose-la SUR un bloc (bas de la pastille à y ${(r.y + r.h) / 16} contre le dessus d'un bloc, à 2 px près, sous son centre x ${cx / 16}) ou ajoute un bloc dessous.`
+        : `portail antigravité "${t.id}" (x ${r.x / 16}, y ${r.y / 16}) : la pastille flotte. Colle-la SOUS un bloc du plafond (haut de la pastille à y ${r.y / 16} contre le dessous d'un bloc, à 2 px près, au-dessus de son centre x ${cx / 16}) ou ajoute un bloc au-dessus.`);
       let surfaceY = null;
       for (const tr of terrain) {
         if (tr.ghost || cx < tr.x || cx > tr.x + tr.w) continue;                 // un bloc traversable n'est pas une surface
         if (t.params.dir === "UP" && tr.y + tr.h <= r.y + px(2) && (surfaceY === null || tr.y + tr.h > surfaceY)) surfaceY = tr.y + tr.h;          // la 1re surface AU-DESSUS : le plus bas des dessous
         if (t.params.dir === "DOWN" && tr.y >= r.y + r.h - px(2) && (surfaceY === null || tr.y < surfaceY)) surfaceY = tr.y;                     // la 1re surface EN DESSOUS
       }
-      if (surfaceY === null) fail(`inverseur "${t.id}" : aucune surface en face de sa colonne`);
+      if (surfaceY === null) fail(`portail antigravité "${t.id}" : aucune surface en face de sa colonne`);
       t.gate = { kind: "INVERTER", dir: t.params.dir, surfaceY, gravity: t.params.dir === "UP" ? -1 : 1, ...(t.params.scope === "LOCAL" ? { scope: "LOCAL" } : {}) };
       hasGates = true;
     }
@@ -291,6 +333,7 @@ export function buildLevel(json, opts = {}) {
   // --- plaques de pression ---
   const plateIn = json.plates || [];
   unique(plateIn, "plaque");
+  const hintButtons = new Set((Array.isArray(json.hints) ? json.hints : []).filter((h) => h && h.when === "button").map((h) => h.button));
   const plates = plateIn.map((p, i) => {
     let requires;                                                               // PRÉREQUIS : ce bouton ne réagit que si d'autres boutons ont été activés (ONCE : une fois suffit, pour toujours ; HELD : tant qu'ils sont enfoncés)
     if (p.requires !== undefined) {
@@ -307,14 +350,16 @@ export function buildLevel(json, opts = {}) {
     for (const l of links) if (!LINK_MODES.includes(l.mode)) fail(`plaque "${p.id}" : mode de lien inconnu "${l.mode}" (${LINK_MODES.join("|")})`);
     if (new Set(links.map((l) => l.id)).size !== links.length) fail(`plaque "${p.id}" : un même piège est relié deux fois`);
     const ids = links.map((l) => l.id);
-    if (ids.length === 0 && !opts.allowEmptyPlates) fail(`plaque "${p.id}" : aucun piège relié`);
+    // (une plaque qui ne sert qu'à faire apparaître une BULLE D'AIDE n'est pas un oubli)
+    if (ids.length === 0 && !opts.allowEmptyPlates && !hintButtons.has(p.id)) fail(`plaque "${p.id}" : aucun piège relié`);
     for (const tid of ids) {
       const tr = traps.find((x) => x.id === tid);
       if (!tr) fail(`plaque "${p.id}" : piège "${tid}" introuvable`);
-      if (!POWERABLE.includes(tr.type)) fail(`plaque "${p.id}" : "${tid}" (${tr.type}) ne peut pas être commandé par une plaque (${POWERABLE.join("|")})`);
+      if (!PLATE_TARGETS.includes(tr.type)) fail(`plaque "${p.id}" : "${tid}" (${tr.type}) ne peut pas être commandé par une plaque (${PLATE_TARGETS.join("|")})`);
     }
     const minMass = kind !== "PLATE" ? 0 : p.minMass === undefined ? 0 : num(p.minMass, `plates[${i}].minMass`);   // plaque LOURDE : masse minimale (un interrupteur ignore le poids)
-    return { id: p.id, kind, rect: rect(p.rect, `plates[${i}].rect`), trapIds: ids.slice(), links, minMass, ...(requires ? { requires } : {}), ...(p.facing === "DOWN" ? { facing: "DOWN" } : {}), ...(p.hidden === true ? { hidden: true } : {}), ...(p.ghost === true ? { ghost: true } : {}) };
+    return { id: p.id, kind, rect: rect(p.rect, `plates[${i}].rect`), trapIds: ids.slice(), links, minMass, ...(requires ? { requires } : {}), ...(p.facing === "DOWN" ? { facing: "DOWN" } : {}), ...(p.hidden === true || p.secret === true ? { hidden: true } : {}), ...(p.secret === true ? { secret: true } : {}), ...(p.ghost === true ? { ghost: true } : {}) };
+    // `secret` (22/12/2026) : caché POUR TOUJOURS (jamais révélé au toucher, render/reveal.js) ; il agit comme un `hidden` partout ailleurs
   });
 
   // --- prérequis entre boutons : ils doivent exister, ne pas se citer eux-mêmes, et ne pas former de boucle
@@ -412,21 +457,21 @@ export function buildLevel(json, opts = {}) {
   // Prototype ROBOTS MULTIPLES : la gravité et le transit des portails sont pensés pour UN robot : combinaisons refusées.
   if (stations) {                                          // mêmes limites que les robots multiples (plusieurs robots vivants)
     // G3 (19/12/2026) : inverseurs et GRAVITY_FLIP permis (tout le niveau se retourne, core/invert.js) ; portails : étape G4
-    // G4 (19/12/2026) : portails permis (la pile passe avec le robot contrôlé, gates.js) ; refusés avec le fil et avec les boucles
+    // G4 (19/12/2026) : portails permis (la pile passe avec le robot contrôlé, gates.js) ; refusés avec les boucles (avec le fil : relais du fil, 22/12/2026)
   }
-  // --- loops (facultatif) : BOUCLES REC / REPLAY. Il faut plusieurs robots vivants (squad ou stations) : le robot rejoué laisse la main.
+  // --- loops (facultatif) : BOUCLES REC / REPLAY. Le robot rejoué laisse la main à un autre robot vivant (avec un seul robot : REC refusé).
   let loops = null;
   if (json.loops !== undefined) {
     if (!json.loops || typeof json.loops !== "object" || Array.isArray(json.loops)) fail("loops doit être un objet { maxTicks? }");
     const n = json.loops.maxTicks === undefined ? LOOP_TICKS_DEFAULT : num(json.loops.maxTicks, "loops.maxTicks");
     if (!Number.isInteger(n) || n < LOOP_MIN_TICKS || n > LOOP_TICKS_MAX) fail(`loops.maxTicks doit être un entier de ${LOOP_MIN_TICKS} à ${LOOP_TICKS_MAX}`);
-    if (!squad && !stations) fail("loops : il faut plusieurs robots (squad ou stations)");
+    // (22/12/2026) un seul robot permis : REC y est toujours refusé (loops.js, freeRobot), choix de l'utilisateur
     if (hasPortals) fail("loops : portails refusés avec les boucles (un robot rejoué ne traverse pas les portails)");
     loops = { maxTicks: n };
   }
-  // --- tether (facultatif) : FIL entre chaque robot et sa station. V1 : stations seulement, sans boucles ni gravité changeante.
+  // --- tether (facultatif) : FIL entre chaque robot et sa station. Stations seulement, sans gravité programmée (boucles permises depuis le 22/12/2026).
   // FIL PAR STATION (21/12/2026) : `tether` du niveau = longueur par défaut ; une station y déroge (longueur ou null). Les refus
-  // (boucles, portails, gravité programmée) valent dès qu'UNE station a un fil.
+  // (gravité programmée) valent dès qu'UNE station a un fil.
   let tether = null, n = null;
   if (json.tether !== undefined) {
     if (!json.tether || typeof json.tether !== "object" || Array.isArray(json.tether)) fail("tether doit être un objet { length }");
@@ -437,8 +482,9 @@ export function buildLevel(json, opts = {}) {
   const anyRope = !!stations && stations.some((s) => (s.tether !== undefined ? s.tether !== null : n !== null));
   if (json.tether !== undefined && !anyRope) fail("tether : aucune station n'a de fil (toutes à null) : retirez tether");
   if (anyRope) {
-    if (loops) fail("tether : boucles non prises en charge avec le fil (V1)");
-    if (hasPortals) fail("tether : portails refusés avec le fil (un portail couperait le fil)");
+    // (boucles permises depuis le 22/12/2026 : le robot rejoué refait des positions qui tenaient dans son fil ; loops.js refuse
+    // REC à un robot suspendu ou qui se balance)
+    // (portails permis depuis le 22/12/2026 : un portail est un RELAIS du fil, src/core/tether.js)
     // inverseurs et GRAVITY_FLIP permis (G3) : un corps retenu est libéré puis rattrapé par son fil ; gravityEvents reste réservé
     if (Array.isArray(json.gravityEvents) && json.gravityEvents.length) fail("tether : gravityEvents (gravité programmée, réservé) non pris en charge avec le fil");
     tether = buildTether(terrain.filter((r) => !r.ghost), n === null ? null : px(n));   // décor fixe SOLIDE (un bloc traversable ne retient pas le fil) : UNE fois
@@ -456,18 +502,20 @@ export function buildLevel(json, opts = {}) {
   if (mixed && loops) fail("stations au sol et au plafond : pas encore avec les boucles (loops) ; donnez la même gravité à toutes les stations ou retirez les boucles");
   // INVERSEUR LOCAL (21/12/2026) : il faut plusieurs robots ; pas encore avec le fil ni les boucles
   const local = traps.find((t) => t.gate && t.gate.scope === "LOCAL");
-  if (local && !squad && !stations) fail(`inverseur "${local.id}" : scope LOCAL demande plusieurs robots (squad ou stations) ; avec un seul robot, utilisez un inverseur TOTAL`);
-  if (local && tether) fail(`inverseur "${local.id}" : scope LOCAL pas encore avec le fil (tether)`);
-  if (local && loops) fail(`inverseur "${local.id}" : scope LOCAL pas encore avec les boucles (loops)`);
+  if (local && !squad && !stations) fail(`portail antigravité "${local.id}" : scope LOCAL demande plusieurs robots (squad ou stations) ; avec un seul robot, utilisez un portail antigravité TOTAL`);
+  if (local && tether) fail(`portail antigravité "${local.id}" : scope LOCAL pas encore avec le fil (tether)`);
+  if (local && loops) fail(`portail antigravité "${local.id}" : scope LOCAL pas encore avec les boucles (loops)`);
   // sens de référence : celui du premier robot (station du 1er pré-imprimé, sinon la 1re station) ; un robot d'une station de
   // l'autre sens naît opposé au niveau (stationDir)
   const gravityBase = stations ? printers[Math.max(0, stations.findIndex((s) => s.pre !== null))].gravity : 1;
+
+  const hints = hintsOf(json, rect, num, plates, fail);
 
   return {
     id, version: json.version || 1, seed: json.seed === undefined ? 1 : json.seed,
     roster: roster.slice(), startChassis, maxCarcasses, gravityBase, ...(team ? { team } : {}), ...(view ? { view } : {}), ...(squad ? { squad } : {}), ...(stations ? { stations, budget } : {}), ...(loops ? { loops } : {}), ...(tether ? { tether } : {}),
     width: px(width), spawn, exit: exitOf(json.exit, rect, fail),
-    terrain, traps, hasGates, triggers, plates, checkpoints, printers, purgeZones, cleaners,
+    terrain, traps, hasGates, triggers, plates, checkpoints, printers, purgeZones, cleaners, ...(hints ? { hints } : {}),
     meta: {
       name: typeof json.name === "string" && json.name ? json.name : id,
       tags: json.tags || [], difficulty: json.difficulty || 1,

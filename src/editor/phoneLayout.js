@@ -22,8 +22,8 @@ export const HIT_TOL = 12;
 
 /** Catégories d'outils (familles du cœur commun, options.js FAMILIES), dans l'ordre de la colonne. */
 export const CATEGORIES = Object.freeze([
-  { id: "decor", label: "Décor" }, { id: "mechanisms", label: "Mécanismes" }, { id: "dangers", label: "Dangers" },
-  { id: "monsters", label: "Monstres" }, { id: "robots", label: "Robots et stations", lines: ["Robots et", "stations"] }, { id: "special", label: "Spécial" },
+  { id: "decor", label: "Décor" }, { id: "mechanisms", label: "Mécanismes" }, { id: "dangers", label: "Dangers/Monstres", lines: ["Dangers/", "Monstres"] },
+  { id: "robots", label: "Robots et stations", lines: ["Robots et", "stations"] }, { id: "special", label: "Spécial" },
 ].map(Object.freeze));
 
 /** Grilles proposées dans le menu (comme le PC : 16, 8, 32 px ; 1/16 = placement libre ; null = grille coupée). */

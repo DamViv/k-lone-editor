@@ -20,6 +20,8 @@ import { createTopBar, BAR_H } from "./topbar.js";
 import { squadRoster, squadButtonCount, stationSlots, stationKeyMask, pickMask } from "./squadui.js";
 import { createPauseMenu } from "./pausemenu.js";
 import { createStationBubble } from "./bubble.js";
+import { createHintLayer } from "./hints.js";
+import { drawIcon } from "../render/icons.js";
 import { createLostScreen } from "./lostscreen.js";
 import { createCustomStore, newCustomId, parseLevelText, isValidated } from "./custom.js";
 import { readLevelLink } from "../editor/core/share.js";
@@ -102,6 +104,8 @@ export function createApp(env, levelsJson, opts = {}) {
     paintIcon: (g, chassis, px, dead) => renderer.paintIcon(g, chassis, px, dead),
     onPick: (i, j) => { input.press("printer" + i); input.press("select" + j); },
   });
+  // BULLES D'AIDE du niveau (affichage seulement, calque DOM qui ne prend aucun toucher) : dessin des boutons tactiles = icons.js
+  const hints = createHintLayer(doc, doc.body, { paintIcon: (g, kind, px) => drawIcon(g, kind, px), onOpen: () => input.reset(), onClose: () => { input.reset(); if (loop) loop.resetClock(); } });
   // Équipe finie épuisée (phase LOST) : superposition sur le plateau, RECOMMENCER ou CHOIX DU NIVEAU (pas de redémarrage automatique).
   const lost = createLostScreen(doc, doc.body, { restart: () => loadLevel(levelName), levels: () => openMenu() });                 // compteurs et boutons de corps : dans la colonne de gauche quand elle a la place
   // Un niveau perso est construit en mode INDULGENT (une plaque non reliée est un avertissement, pas une erreur).
@@ -152,6 +156,7 @@ export function createApp(env, levelsJson, opts = {}) {
     bubble.close();
     pickTarget = null;
     state = createGame(level, events);
+    hints.reset();
     renderer.reset();
     if (level.view) renderer.setViewStep(zoomPref.read());          // vue fixe : on reprend le cran choisi par le joueur (un niveau sans vue ne lit pas la clé)
     renderer.consume(events);
@@ -271,7 +276,7 @@ export function createApp(env, levelsJson, opts = {}) {
     controls.setVisible(touchVisible); layout();
   }
   function restartTest() {                                       // nouvelle tentative : l'enregistrement repart de zéro
-    events = []; state = createGame(level, events); testRec = [];
+    events = []; state = createGame(level, events); testRec = []; hints.reset();
     renderer.reset(); renderer.consume(events);
   }
   function exitTest() {                                          // retour à l'éditeur, sans valider
@@ -349,6 +354,7 @@ export function createApp(env, levelsJson, opts = {}) {
 
   // Clavier dans l'écran de sélection (flèches + Entrée) et sur l'écran de victoire (Entrée = niveau suivant).
   win.addEventListener("keydown", (e) => {
+    if (hints.isOpen() && mode !== "edit" && !menuOpen && (e.code === "Enter" || e.code === "NumpadEnter")) { hints.close(); return; }   // BULLE D'AIDE : Entrée = OK
     if (mode === "edit") { if (e.code !== "Escape" && !modal.isOpen()) session.onKey(e); return; }       // (Échap est traité par le bouton "menu")
     if (menuOpen) {
       const n = names.length;
@@ -525,7 +531,8 @@ export function createApp(env, levelsJson, opts = {}) {
   // --- boucle ---
   function step() {
     events = [];
-    if (menuOpen || mode === "edit" || bubble.isOpen()) { input.mask(); return; }   // menu, éditeur ou bulle de choix : le jeu est en PAUSE (on vide quand même les appuis mémorisés)
+    // menu, éditeur, bulle de choix ou BULLE D'AIDE ouverte : le jeu est en PAUSE (on vide quand même les appuis mémorisés)
+    if (menuOpen || mode === "edit" || bubble.isOpen() || hints.isOpen()) { input.mask(); return; }
     const mask = input.mask() | pickBits();
     if (mode === "test" && state.phase !== "WON") testRec.push(mask);          // on ENREGISTRE la partie : si elle gagne, ce sera la solution du niveau
     stepGame(state, level, mask, events);
@@ -544,12 +551,19 @@ export function createApp(env, levelsJson, opts = {}) {
     ctx.setTransform(canvas.width / LOGICAL_W, 0, 0, canvas.height / LOGICAL_H, 0, 0);
     if (mode === "edit") { session.render(now); return; }
     renderer.draw(state, level, now);
+    drawHints();
     controls.setDieVisible(!menuOpen && canSuicide(state));                       // le bouton de mort n'apparaît que lorsqu'il sert
     controls.setRecVisible(!!level.loops && !menuOpen && canSuicide(state));      // BOUCLES : REC seulement dans un niveau à loops, robot vivant
     controls.setDieRing(!!level.tether && !menuOpen && !!state.robot && !!(state.robot.hung || state.robot.swing));   // FIL : robot contrôlé suspendu ou qui se balance (V2b) : seul ⏻ agit
     controls.setRecProgress(level.loops && state.rec ? state.rec.t / level.loops.maxTicks : null);
     bar.update(state, level, win.devicePixelRatio || 1);
     lost.setVisible(state.phase === "LOST" && !menuOpen && mode !== "edit");
+  }
+  /** BULLES D'AIDE : grand panneau au centre du plateau, jeu en pause jusqu'à OK. */
+  function drawHints() {
+    if (menuOpen || mode === "edit" || !layoutInfo || !level.hints) { hints.hide(); return; }
+    const L = layoutInfo;
+    hints.update(level, state, { canOpen: state.phase === "PLAYING", touch: touchVisible, dpr: win.devicePixelRatio || 1, area: { left: L.left, top: L.top, right: L.left + L.cssW, bottom: L.top + L.cssH } });
   }
   let loop = null;
   doc.addEventListener("visibilitychange", () => { if (loop && !doc.hidden) loop.resetClock(); });
@@ -565,7 +579,7 @@ export function createApp(env, levelsJson, opts = {}) {
     openMenu, closeMenu, isMenuOpen: () => menuOpen, nextLevel, playLevel, save,
     /** Éditeur de niveaux (pour les tests et le débogage) : mode courant ("play" | "edit" | "test"), session, niveaux perso. */
     getMode: () => mode, session, custom, modal, enterEdit, importFromLink, getNames: () => names.slice(), isCustom: (id) => customIds.has(id),
-    audio, pause, bar, bubble,
+    audio, pause, bar, bubble, hints,
     /** Menu de pause ouvert ? (le bouton Retour d'Android le referme au lieu de proposer de quitter) */
     isPauseOpen: () => menuOpen && menuView === "hub",
     /** Message passager (affiché sous le bandeau). */

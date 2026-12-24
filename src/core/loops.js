@@ -5,7 +5,8 @@
 // ramènent pas au départ (un saut à rebours n'est pas une chute) et dérivent dès qu'il y a du relief.
 //
 // Règles :
-//  - REC (front montant) sur le robot contrôlé : début de l'enregistrement (refusé s'il n'y a aucun autre robot libre à reprendre).
+//  - REC (front montant) sur le robot contrôlé : début de l'enregistrement (refusé s'il n'y a aucun autre robot libre à reprendre ;
+//    depuis le 22/12/2026 un niveau à UN robot peut déclarer `loops` : REC y est toujours refusé, choix de l'utilisateur).
 //    REC à nouveau, ou la durée maximale (`loops.maxTicks`) atteinte : la boucle part, le contrôle passe au robot suivant
 //    NON rejoué. Moins de LOOP_MIN_TICKS ticks enregistrés : annulé. Changer de robot ou mourir pendant l'enregistrement : annulé.
 //  - Pendant l'enregistrement, un arrêt d'UN tick est inséré à chaque changement de sens horizontal (un passager ne glisse pas).
@@ -14,6 +15,8 @@
 //    (carcasses.js), il n'est pas porté (squad.js), la gravité ne s'applique pas à lui (il est « sur rail »).
 //    Il porte ses passagers (le portage mesure son déplacement), les dangers, les portes qui se ferment et l'écrasement
 //    s'appliquent comme à tout robot.
+//  - FIL (22/12/2026) : permis. Le robot rejoué refait des positions qui tenaient dans son fil (son fil s'enroule et se déroule
+//    comme pendant l'enregistrement) ; REC est refusé à un robot suspendu ou qui se balance, et une boucle finie suspendue est annulée.
 //  - Prendre un robot rejoué (sélection directe, ou mort du joueur quand il ne reste que des robots rejoués) arrête sa boucle.
 //
 // État (sérialisable, ABSENT hors des niveaux à `loops`) : state.prevRec (front montant de REC), state.rec pendant
@@ -30,7 +33,7 @@ import { LOOP_MIN_TICKS, LOOP_PAUSE_TICKS } from "./constants.js";
  * @param {Object} except
  * @returns {boolean}
  */
-const freeRobot = (state, except) => state.others.some((o) => o !== except && !o.loop);
+const freeRobot = (state, except) => (state.others || []).some((o) => o !== except && !o.loop);   // (un seul robot : aucun, REC refusé)
 
 /**
  * Front montant de REC : commence l'enregistrement du robot contrôlé, ou le termine (la boucle part).
@@ -42,7 +45,8 @@ export function pressRec(state, level, events) {
   const r = state.robot;
   if (!r || state.transit) return;
   if (state.rec) { finishRec(state, level, events); return; }
-  if (!freeRobot(state, r)) { events.push({ type: "recDenied", tick: state.tick, id: r.id }); return; }
+  // FIL (22/12/2026) : un robot SUSPENDU ou qui se BALANCE au bout de son fil ne s'enregistre pas (il n'est pas maître de sa position)
+  if (!freeRobot(state, r) || r.hung || r.swing) { events.push({ type: "recDenied", tick: state.tick, id: r.id }); return; }
   state.rec = { id: r.id, t: 0, p: [r.x, r.y] };
   events.push({ type: "recStarted", tick: state.tick, id: r.id, max: level.loops.maxTicks });
 }
@@ -70,6 +74,7 @@ function finishRec(state, level, events) {
   const rec = state.rec, r = state.robot;
   if (rec.t < LOOP_MIN_TICKS) { cancelRec(state, events, "SHORT"); return; }
   if (!freeRobot(state, r)) { cancelRec(state, events, "ALONE"); return; }
+  if (r.hung || r.swing) { cancelRec(state, events, "HUNG"); return; }      // FIL : suspendu pendant l'enregistrement : pas de boucle
   delete state.rec;
   r.vx = 0; r.vy = 0;
   r.loop = { p: rec.p, i: (rec.p.length >> 1) - 1, d: -1, w: LOOP_PAUSE_TICKS };   // il vient d'arriver au bout : pause, puis retour
@@ -129,7 +134,7 @@ function stepLoop(state, level, r, events) {
  * @param {Object[]} events
  */
 export function stepLoops(state, level, events) {
-  for (const r of state.others) if (r.loop) stepLoop(state, level, r, events);
+  for (const r of state.others || []) if (r.loop) stepLoop(state, level, r, events);
 }
 
 /**

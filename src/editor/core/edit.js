@@ -8,7 +8,7 @@
 // « non modifiable pour l'instant ».
 
 import { ROBOT_W, ROBOT_H, LOGICAL_H } from "../../core/constants.js";
-import { DEFAULT_START_ON, stationsCanStart } from "../../core/loader.js";
+import { PLATE_TARGETS, stationsCanStart, HINT_MAX, HINT_TEXT_MAX, HINT_UNTIL } from "../../core/loader.js";
 import { valueState } from "./rules.js";
 
 /** Tailles par défaut (px). Robot et sortie : celles du jeu ; bouton : celle de l'éditeur du téléphone. */
@@ -19,7 +19,8 @@ export const DEFAULT_SIZE = Object.freeze({
   block: { w: 64, h: 32 }, spikes: { w: 64, h: 16 }, door: { w: 20, h: 120 },
   // ÉTAPES 4a à 4c (21/12/2026) : tailles au clic seul
   crumble: { w: 64, h: 16 }, laser: { w: 10, h: 160 }, gravityFlip: { w: 40, h: 80 }, portal: { w: 40, h: 80 }, inverter: { w: 44, h: 8 },
-  trigger: { w: 40, h: 80 }, purge: { w: 120, h: 80 },
+  trigger: { w: 40, h: 80 }, purge: { w: 120, h: 80 }, hint: { w: 160, h: 120 },
+  detector: { w: 6, h: 120 },                                        // DÉTECTEUR (22/12/2026) : un faisceau vertical, au clic seul
 });
 /** Taille d'un nettoyeur (px), comme le chargeur quand w et h sont absents. */
 export const CLEANER_SIZE = Object.freeze({ JANITOR: Object.freeze({ w: 36, h: 36 }), WARDEN: Object.freeze({ w: 44, h: 52 }) });
@@ -30,8 +31,8 @@ export const DEFAULT_GRID = 16;
 export const FREE_STEP = 1 / 16;
 /** Nombre de pas d'annulation gardés. */
 export const UNDO_LIMIT = 100;
-/** Pièges qu'un bouton peut commander (ceux qui ont un état actif / inactif, d'après le chargeur). */
-export const POWERABLE = Object.freeze(Object.keys(DEFAULT_START_ON));
+/** Ce qu'un bouton peut commander (d'après le chargeur) : pièges à état actif / inactif, et l'inverseur de gravité global. */
+export const POWERABLE = Object.freeze(PLATE_TARGETS.slice());
 /** Modes d'un lien et leur nom affiché. */
 export const LINK_MODE_LABELS = Object.freeze({ HOLD: "maintenu", TOGGLE: "bascule", SET_ON: "active", SET_OFF: "désactive" });
 
@@ -59,7 +60,7 @@ const fail = (m) => { throw new EditError(m); };
  */
 export const sameRef = (a, b) => !!a && !!b && a.kind === b.kind && a.i === b.i && a.id === b.id && a.family === b.family;
 
-const TRAP_LABELS = { SPIKES: "Pointes", DOOR: "Porte", LASER: "Laser", PORTAL: "Portail", INVERTER: "Inverseur", CRUMBLE: "Bloc friable", GRAVITY_FLIP: "Inversion de gravité" };
+const TRAP_LABELS = { SPIKES: "Pointes", DOOR: "Porte", LASER: "Laser", PORTAL: "Portail", INVERTER: "Portail antigravité", CRUMBLE: "Bloc friable", GRAVITY_FLIP: "Inverseur de gravité global" };
 const PLATE_LABELS = { PLATE: "Bouton", SWITCH: "Interrupteur", DETECTOR: "Détecteur" };
 /** Nom de l'élément dessiné pour chaque type de piège (clé de dessin de view.js). */
 const KIND_OF_TRAP = { SPIKES: "spikes", DOOR: "door", LASER: "laser", PORTAL: "portal", INVERTER: "inverter", CRUMBLE: "crumble", GRAVITY_FLIP: "gravityFlip" };
@@ -67,9 +68,15 @@ const KIND_OF_TRAP = { SPIKES: "spikes", DOOR: "door", LASER: "laser", PORTAL: "
 const cleanerRect = (e) => e.home && { x: e.home.x, y: e.home.y, w: typeof e.w === "number" ? e.w : (CLEANER_SIZE[e.behavior] || CLEANER_SIZE.JANITOR).w, h: typeof e.h === "number" ? e.h : (CLEANER_SIZE[e.behavior] || CLEANER_SIZE.JANITOR).h };
 /** Familles repérées par id ou par rang : ÉTAPE 4d (stations, points de contrôle, robots en veille), ÉTAPES 4b-4c (déclencheurs,
  * zones de purge, nettoyeurs). */
+/** BULLE D'AIDE : sa zone, ou (bulle à bouton, sans zone) une étiquette de HINT_TAG autour de son point (x, y), bas au centre. */
+export const HINT_TAG = Object.freeze({ w: 120, h: 24 });
+const hintRect = (e) => (isRect(e.zone) ? e.zone : typeof e.x === "number" && typeof e.y === "number" ? { x: e.x - HINT_TAG.w / 2, y: e.y - HINT_TAG.h, ...HINT_TAG } : null);
+/** Texte d'une nouvelle bulle (l'auteur le change dans ses réglages). */
+export const HINT_DEFAULT_TEXT = "Saute avec {saut}";
 const ROBOT_FAMILIES = [
   ["triggers", "trigger", "Déclencheur", (e) => e.rect],
   ["purgeZones", "purge", "Zone de purge", (e) => e.rect],
+  ["hints", "hint", "Bulle d'aide", hintRect],
   ["cleaners", "cleaner", "Nettoyeur", cleanerRect],
   ["checkpoints", "checkpoint", "Point de contrôle", (e) => e.rect],
   ["stations", "station", "Station", (e) => ({ x: e.x, y: e.y, ...ROBOT_SIZE })],
@@ -97,6 +104,7 @@ export function isEditable(doc, ref) {
   if (ref.kind === "trap") { const t = findTrap(doc, ref.id); return !!t && !!TRAP_LABELS[t.type] && isRect(t.rect); }
   if (ref.kind === "plate") { const p = findPlate(doc, ref.id); return !!p && (p.kind === undefined || !!PLATE_LABELS[p.kind]) && isRect(p.rect); }
   if (ref.kind === "trigger" || ref.kind === "purge") { const e = findIn(doc, ref); return !!e && isRect(e.rect); }
+  if (ref.kind === "hint") { const e = findIn(doc, ref); return !!e && isRect(hintRect(e)); }
   if (ref.kind === "cleaner") { const e = findIn(doc, ref); return !!e && !!e.home && typeof e.home.x === "number" && typeof e.home.y === "number" && !!CLEANER_SIZE[e.behavior]; }
   if (ref.kind === "entry") return !!doc.entry;
   if (ref.kind === "exit") return isRect(doc.exit);
@@ -201,7 +209,7 @@ export function rectOf(doc, ref) {
 }
 
 /** L'élément se redimensionne-t-il (poignées) ? Blocs, pièges, déclencheurs, zones de purge, vue fixe. */
-export const isResizable = (doc, ref) => isEditable(doc, ref) && (ref.kind === "terrain" || ref.kind === "trap" || ref.kind === "trigger" || ref.kind === "purge" || ref.kind === "view");
+export const isResizable = (doc, ref) => isEditable(doc, ref) && (ref.kind === "terrain" || ref.kind === "trap" || ref.kind === "trigger" || ref.kind === "purge" || ref.kind === "view" || (ref.kind === "hint" && isRect((findIn(doc, ref) || {}).zone)) || (ref.kind === "plate" && (findPlate(doc, ref.id) || {}).kind === "DETECTOR"));
 
 /**
  * Nouvelle vue fixe : taille bornée (160 × 90 au moins, 720 de haut au plus), BAS collé à 720, dans la largeur du monde ;
@@ -255,7 +263,7 @@ export const placeOnGrid = (size, cx, cy, step) => ({ x: snapTo(cx - size.w / 2,
  * @returns {("floor"|"ceiling")[]|null}
  */
 export function surfaceSides(doc, ref) {
-  if (ref.kind === "plate") return ["floor", "ceiling"];
+  if (ref.kind === "plate") return (findPlate(doc, ref.id) || {}).kind === "DETECTOR" ? null : ["floor", "ceiling"];   // un détecteur (faisceau) ne se colle pas
   if (ref.kind === "trap") { const t = findTrap(doc, ref.id); return t && t.type === "INVERTER" ? ["floor", "ceiling"] : null; }
   if (ref.kind === "station") { const st = findIn(doc, ref); return st && st.gravity === -1 ? ["ceiling"] : ["floor"]; }
   return null;
@@ -342,6 +350,14 @@ export function addRect(doc, kind, r) {
     return { doc: n, ref: { kind: "trap", id: t.id } };
   }
   if (kind === "trigger") { n.triggers = n.triggers || []; const e = { id: nextId(n.triggers, "declencheur"), rect: rect4(r), trapIds: [] }; n.triggers.push(e); return { doc: n, ref: { kind: "trigger", id: e.id } }; }
+  if (kind === "detector") { n.plates = n.plates || []; const p = { id: nextId(n.plates, "detecteur"), kind: "DETECTOR", rect: rect4(r), links: [] }; n.plates.push(p); return { doc: n, ref: { kind: "plate", id: p.id } }; }
+  if (kind === "hint") {
+    n.hints = n.hints || [];
+    if (n.hints.length >= HINT_MAX) fail(`${HINT_MAX} bulles d'aide au plus par niveau.`);
+    const e = { id: nextId(n.hints, "bulle"), x: r.x + r.w / 2, y: Math.max(0, r.y - 8), zone: rect4(r), text: HINT_DEFAULT_TEXT };
+    n.hints.push(e);
+    return { doc: n, ref: { kind: "hint", id: e.id } };
+  }
   if (kind === "purge") { n.purgeZones = n.purgeZones || []; const e = { id: nextId(n.purgeZones, "purge"), rect: rect4(r) }; n.purgeZones.push(e); return { doc: n, ref: { kind: "purge", id: e.id } }; }
   const make = NEW_TRAPS[kind];
   if (!make) return fail(`Élément inconnu : ${kind}`);
@@ -429,6 +445,7 @@ function boxIn(n, ref) {
   if (ref.kind === "exit") return n.exit;
   if (ref.kind === "station" || ref.kind === "squad") return findIn(n, ref);
   if (ref.kind === "checkpoint" || ref.kind === "trigger" || ref.kind === "purge") return findIn(n, ref).rect;
+  if (ref.kind === "hint") return findIn(n, ref).zone;                           // (redimensionnement : seulement une bulle à zone)
   if (ref.kind === "cleaner") return findIn(n, ref).home;
   return null;
 }
@@ -440,6 +457,13 @@ function boxIn(n, ref) {
 export function moveTo(doc, ref, x, y) {
   requireEditable(doc, ref);
   if (ref.kind === "view") return placeView(doc, { ...doc.view, x });             // bas toujours collé à 720
+  if (ref.kind === "hint") {                                                     // la bulle suit sa zone (ou son étiquette)
+    const n = clone(doc), e = findIn(n, ref), r = hintRect(e), dx = x - r.x, dy = y - r.y;
+    if (!dx && !dy) return doc;
+    e.x += dx; e.y += dy;
+    if (isRect(e.zone)) { e.zone.x += dx; e.zone.y += dy; }
+    return n;
+  }
   const n = clone(doc), b = boxIn(n, ref);
   if (b.x === x && b.y === y) return doc;
   if (ref.kind === "checkpoint") { const c = findIn(n, ref); c.spawn.x += x - b.x; c.spawn.y += y - b.y; }   // le robot réimprimé suit sa zone
@@ -523,7 +547,9 @@ export function removeRef(doc, ref) {
   } else if (ref.kind === "plate") {
     if ((n.plates || []).some((p) => p.requires && Array.isArray(p.requires.ids) && p.requires.ids.includes(ref.id))) fail(`« ${ref.id} » est le prérequis d'un autre bouton : suppression refusée.`);
     n.plates = n.plates.filter((p) => p.id !== ref.id);
-  } else if (ref.kind === "entry") delete n.entry;
+    for (const h of n.hints || []) if (h.when === "button" && h.button === ref.id) unlinkHint(h);   // ses bulles reviennent à une zone
+  } else if (ref.kind === "hint") { n.hints = n.hints.filter((h) => h.id !== ref.id); if (!n.hints.length) delete n.hints; }
+  else if (ref.kind === "entry") delete n.entry;
   else if (ref.kind === "exit") delete n.exit;
   else if (ref.kind === "view") delete n.view;                                     // la caméra suit de nouveau le robot
   else if (ref.kind === "station") {
@@ -560,6 +586,14 @@ export function duplicateRef(doc, ref, dx, dy) {
   if (ref.kind === "station" || ref.kind === "squad" || ref.kind === "checkpoint") fail("Posez-en un nouveau avec son outil (ses réglages dépendent du reste du niveau).");
   const n = clone(doc);
   if (ref.kind === "terrain") { const r = { ...n.terrain[ref.i] }; r.x += dx; r.y += dy; n.terrain.push(r); return { doc: n, ref: { kind: "terrain", i: n.terrain.length - 1 } }; }
+  if (ref.kind === "hint") {
+    if (n.hints.length >= HINT_MAX) fail(`${HINT_MAX} bulles d'aide au plus par niveau.`);
+    const e = clone(findIn(n, ref));
+    e.id = nextId(n.hints, "bulle"); e.x += dx; e.y += dy;
+    if (isRect(e.zone)) { e.zone.x += dx; e.zone.y += dy; }
+    n.hints.push(e);
+    return { doc: n, ref: { kind: "hint", id: e.id } };
+  }
   if (ref.kind === "trigger" || ref.kind === "purge" || ref.kind === "cleaner") {
     const fam = { trigger: ["triggers", "declencheur"], purge: ["purgeZones", "purge"], cleaner: ["cleaners", null] }[ref.kind];
     const e = clone(findIn(n, ref)), box = ref.kind === "cleaner" ? e.home : e.rect;
@@ -576,7 +610,7 @@ export function duplicateRef(doc, ref, dx, dy) {
     return { doc: n, ref: { kind: "trap", id: t.id } };
   }
   const p = clone(findPlate(n, ref.id));
-  p.id = nextId(n.plates, "bouton"); p.rect.x += dx; p.rect.y += dy;
+  p.id = nextId(n.plates, p.kind === "DETECTOR" ? "detecteur" : "bouton"); p.rect.x += dx; p.rect.y += dy;
   n.plates.push(p);
   return { doc: n, ref: { kind: "plate", id: p.id } };
 }
@@ -647,6 +681,7 @@ const linksOf = (p) => (Array.isArray(p.links) ? p.links : (p.trapIds || (p.trap
  */
 export function toggleLink(doc, plateId, trapId) {
   requireEditable(doc, { kind: "plate", id: plateId });
+  if ((doc.hints || []).some((h) => h && h.id === trapId)) return toggleHintLink(doc, plateId, trapId);
   const t = findTrap(doc, trapId);
   if (!t) fail(`Piège « ${trapId} » introuvable.`);
   if (!POWERABLE.includes(t.type)) fail(`Un bouton ne peut pas commander « ${TRAP_LABELS[t.type] || t.type} ».`);
@@ -655,6 +690,49 @@ export function toggleLink(doc, plateId, trapId) {
   p.links = has ? links.filter((l) => l.id !== trapId) : [...links, { id: trapId, mode: "HOLD" }];
   delete p.trapIds; delete p.trap;
   return { doc: n, linked: !has };
+}
+
+/** Une bulle à bouton redevient une bulle à ZONE (zone par défaut sous son point). */
+function unlinkHint(h) {
+  delete h.when; delete h.button;
+  if (!isRect(h.zone)) h.zone = { x: h.x - DEFAULT_SIZE.hint.w / 2, y: h.y + 8, ...DEFAULT_SIZE.hint };
+}
+
+/**
+ * BULLE D'AIDE ↔ BOUTON (outil Relier) : la bulle apparaît quand ce bouton (plaque, interrupteur ou détecteur) est enfoncé
+ * (`when: "button"`, sa zone est retirée) ; relier de nouveau le même bouton la remet sur une zone. Affichage seulement : le bouton
+ * ne commande rien de plus dans la partie.
+ * @returns {{doc:Object, linked:boolean}}
+ */
+export function toggleHintLink(doc, plateId, hintId) {
+  const n = clone(doc), h = findIn(n, { kind: "hint", id: hintId });
+  if (!h) fail(`Bulle « ${hintId} » introuvable.`);
+  if (h.when === "button" && h.button === plateId) { unlinkHint(h); return { doc: n, linked: false }; }
+  h.when = "button"; h.button = plateId; delete h.zone;
+  return { doc: n, linked: true };
+}
+
+/**
+ * Réglages d'une bulle d'aide : `text` (1 à 80 caractères, gardé tel quel : il est affiché comme texte seul), `until`
+ * ("move", "jump", "off" ; null : aucun).
+ * @param {Object} doc
+ * @param {string} id
+ * @param {{text?:string, until?:string|null}} f
+ * @returns {Object} nouveau niveau
+ */
+export function setHint(doc, id, f) {
+  requireEditable(doc, { kind: "hint", id });
+  const n = clone(doc), h = findIn(n, { kind: "hint", id });
+  if (f.text !== undefined) {
+    if (typeof f.text !== "string" || !f.text.trim()) fail("Le texte de la bulle est vide.");
+    if (Array.from(f.text).length > HINT_TEXT_MAX) fail(`Texte trop long : ${HINT_TEXT_MAX} caractères au plus.`);
+    h.text = f.text;
+  }
+  if (f.until !== undefined) {
+    if (f.until !== null && !HINT_UNTIL.includes(f.until)) fail(`« until » : ${HINT_UNTIL.join(", ")} ou rien.`);
+    if (f.until === null) delete h.until; else h.until = f.until;
+  }
+  return JSON.stringify(n) === JSON.stringify(doc) ? doc : n;
 }
 
 /** Pièges d'un déclencheur (l'ancien `trap` seul est lu comme une liste d'un piège). */
@@ -710,10 +788,15 @@ export function linkBadges(doc) {
   const traps = {};
   let k = 0;
   for (const t of doc.traps || []) if (targets.has(t.id) && !(t.id in traps)) traps[t.id] = badgeLetter(k++);
+  const hints = {};                                                            // BULLES D'AIDE reliées à un bouton : lettres suivantes
+  for (const h of doc.hints || []) if (h && h.when === "button" && findPlate(doc, h.button) && !(h.id in hints)) hints[h.id] = badgeLetter(k++);
   const plates = {}, triggers = {};
-  for (const p of doc.plates || []) { const ls = linksOf(p).map((l) => traps[l.id]).filter(Boolean); if (ls.length) plates[p.id] = ls; }
+  for (const p of doc.plates || []) {
+    const ls = linksOf(p).map((l) => traps[l.id]).filter(Boolean).concat((doc.hints || []).filter((h) => h && hints[h.id] && h.button === p.id).map((h) => hints[h.id]));
+    if (ls.length) plates[p.id] = ls;
+  }
   for (const t of doc.triggers || []) { const ls = trapsOfTrigger(t).map((id) => traps[id]).filter(Boolean); if (ls.length) triggers[t.id] = ls; }
-  return { traps, plates, triggers };
+  return { traps, plates, triggers, hints };
 }
 
 /**
@@ -724,6 +807,7 @@ export function linkPairs(doc) {
   const out = [];
   for (const p of doc.plates || []) for (const l of linksOf(p)) if (findTrap(doc, l.id)) out.push({ plate: p.id, trap: l.id, mode: l.mode || "HOLD" });
   for (const t of doc.triggers || []) for (const id of trapsOfTrigger(t)) if (findTrap(doc, id)) out.push({ trigger: t.id, trap: id, mode: "TRIGGER" });
+  for (const h of doc.hints || []) if (h && h.when === "button" && findPlate(doc, h.button)) out.push({ plate: h.button, hint: h.id, mode: "HINT" });
   return out;
 }
 

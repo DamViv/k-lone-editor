@@ -51,8 +51,9 @@ const STATUS_LOOK = {
 const AVAILABLE_STEPS = new Set(["1b", "4a", "4b", "4c", "4d", "4e"]);
 /** Longueur du fil proposée quand on l'ajoute (px ; réglable ensuite, 40 à 2000). */
 /** Outils qui se TRACENT (rectangle ; clic seul = taille par défaut). */
-const PALETTE = [["Sélection", TOOLS.filter((t) => t.family === null)],
-  ...Object.entries(FAMILIES).map(([k, name]) => [name, TOOLS.filter((t) => t.family === k)]).filter(([, items]) => items.length)];
+// (plus de groupe « Sélection » depuis le 22/12/2026 : cliquer un objet le sélectionne avec n'importe quel outil ; Échap
+// ou un 2e clic sur l'outil actif termine l'outil)
+const PALETTE = [...Object.entries(FAMILIES).map(([k, name]) => [name, TOOLS.filter((t) => t.family === k)]).filter(([, items]) => items.length)];
 
 const $ = (id) => document.getElementById(id);
 const reducedMotion = window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
@@ -70,7 +71,7 @@ let verifiedKey = null;                   // clé du dernier état dont la solut
 let selection = null, tool = "select", linkFrom = null;
 let preview = null, drag = null, cursor = null;
 let spaceHeld = false, altHeld = false;
-const prefs = { grid: DEFAULT_GRID, gridOn: true, showAllLinks: false, density: DENSITY_PX };
+const prefs = { grid: DEFAULT_GRID, gridOn: true, showAllLinks: false, density: DENSITY_PX, folded: [] };   // folded : familles repliées de la palette
 
 const doc = () => preview || history.doc;
 const view = createView($("edit-canvas"));
@@ -93,6 +94,7 @@ function loadStored() {
       if (typeof d.prefs.gridOn === "boolean") prefs.gridOn = d.prefs.gridOn;
       if (typeof d.prefs.showAllLinks === "boolean") prefs.showAllLinks = d.prefs.showAllLinks;
       if (Number.isInteger(d.prefs.density) && d.prefs.density >= 320) prefs.density = d.prefs.density;
+      if (Array.isArray(d.prefs.folded)) prefs.folded = d.prefs.folded.filter((f) => PALETTE.some(([name]) => name === f) || STATIC_FOLDS.includes(f));
     }
     if (d && d.draft && d.draft.doc && typeof d.draft.doc === "object" && !Array.isArray(d.draft.doc)) return d.draft;
   } catch (_) { /* brouillon illisible : on repart d'un niveau vide */ }
@@ -139,23 +141,48 @@ function refresh() {
   requestDraw();
 }
 
+/** Groupes FIXES de la palette (editor.html, attribut data-fold) qui se replient aussi : « Grille et affichage ». */
+const STATIC_FOLDS = ["Grille et affichage"];
+/** Replie ou déplie les groupes fixes selon prefs.folded ; leur titre devient un bouton (une seule fois). */
+function renderStaticFolds() {
+  for (const g of document.querySelectorAll(".palette .pgroup[data-fold]")) {
+    const name = g.dataset.fold, folded = prefs.folded.includes(name), h = g.querySelector("h3");
+    let hb = h.querySelector(".pfold");
+    if (!hb) {
+      hb = document.createElement("button"); hb.type = "button"; hb.className = "pfold"; h.replaceChildren(hb);
+      hb.addEventListener("click", () => { prefs.folded = prefs.folded.includes(name) ? prefs.folded.filter((f) => f !== name) : [...prefs.folded, name]; saveDraft(); renderStaticFolds(); });
+    }
+    hb.textContent = (folded ? "▸ " : "▾ ") + name; hb.setAttribute("aria-expanded", String(!folded));
+    g.classList.toggle("folded", folded);
+    for (const c of g.children) if (c !== h) c.hidden = folded;
+  }
+}
+
 function renderTools() {
   const box = $("tools"), d = history.doc;
   box.replaceChildren();
   for (const [family, items] of PALETTE) {
-    const g = document.createElement("div"); g.className = "pgroup";
-    const h = document.createElement("h3"); h.textContent = family; g.append(h);
+    // FAMILLE REPLIABLE (24/12/2026) : son titre la replie ou la déplie (mémorisé avec les réglages de l'éditeur) ; repliée,
+    // seul l'outil actif reste visible
+    const folded = prefs.folded.includes(family);
+    const g = document.createElement("div"); g.className = "pgroup" + (folded ? " folded" : "");
+    const h = document.createElement("h3"), hb = document.createElement("button");
+    hb.type = "button"; hb.className = "pfold"; hb.textContent = (folded ? "▸ " : "▾ ") + family; hb.setAttribute("aria-expanded", String(!folded));
+    hb.addEventListener("click", () => { prefs.folded = folded ? prefs.folded.filter((f) => f !== family) : [...prefs.folded, family]; saveDraft(); renderTools(); });
+    h.append(hb); g.append(h);
     for (const { id, icon, label, step } of items) {
+      if (folded && tool !== id) continue;
       const b = document.createElement("button");
       b.type = "button"; b.className = "tool";
-      const st = toolState(d, id);
+      const on = id === "loops" && !!d.loops;                              // INTERRUPTEUR « Permettre boucles temporelles » : oui / non
+      const st = on ? { reasons: [] } : toolState(d, id);
       const whys = [...(!AVAILABLE_STEPS.has(step) ? [`pas encore : étape ${step}`] : []), ...st.reasons];
       const why = whys.join(" · ");
       b.disabled = !!why;
       if (why) b.title = why;
       b.setAttribute("aria-pressed", String(tool === id));
       const i = document.createElement("span"); i.className = "ic"; i.setAttribute("aria-hidden", "true"); i.textContent = icon;
-      const t = document.createElement("span"); t.textContent = (tool === id ? "✔ " : "") + label;
+      const t = document.createElement("span"); t.textContent = (tool === id ? "✔ " : "") + label + (id === "loops" ? (on ? " : oui" : " : non") : "");
       if (why) { const w = document.createElement("span"); w.className = "why"; w.textContent = why; t.append(w); }
       b.append(i, t);
       if (!why) b.addEventListener("click", () => setTool(id));
@@ -189,8 +216,9 @@ function setTool(id) {
     refresh();
     return;
   }
+  if (id === tool && id !== "select") id = "select";                     // 2e clic sur l'outil actif : il se termine
   tool = id; linkFrom = null;
-  say(TOOL_HINTS[id]);
+  say(id === "select" ? "Plus d'outil de pose : cliquez un objet pour le sélectionner." : TOOL_HINTS[id] + " Un clic sur un objet existant le sélectionne ; Échap termine l'outil.");
   refresh();
 }
 
@@ -280,17 +308,20 @@ canvas.addEventListener("pointerdown", (e) => {
   if (e.button !== 0) return;
   canvas.setPointerCapture(e.pointerId);
   const tol = 4 / view.cam.zoom;
-  if (tool === "select") {
+  if (tool !== "link") {                                                   // SÉLECTION AUTOMATIQUE : un objet sous le clic est sélectionné, quel que soit l'outil
     if (selection && isResizable(d, selection)) {
       const r = rectOf(d, selection), h = view.handleAt(r, s.x, s.y);
       if (h) { drag = { type: "resize", ref: selection, handle: h, orig: r, base: d, start: w, s0: s, moved: false }; return; }
     }
-    const hit = hitTest(d, w.x, w.y, tol, 1 / view.cam.zoom);
-    selection = hit;
-    if (hit && isEditable(d, hit)) { const r = rectOf(d, hit); drag = { type: "move", ref: hit, start: w, s0: s, moved: false, orig: { x: r.x, y: r.y }, base: d }; }
-    else if (hit) say("Élément non modifiable pour l'instant : conservé tel quel.", "warn");
-    refresh();
-    return;
+    const hit = hitTest(d, w.x, w.y, tool === "select" ? tol : 0, 1 / view.cam.zoom);   // outil de pose : sans marge (poser juste au-dessus du sol reste possible)
+    if (hit || tool === "select") {                                        // (espace vide + outil de pose : on pose, plus bas)
+      selection = hit;
+      if (hit && isEditable(d, hit)) { const r = rectOf(d, hit); drag = { type: "move", ref: hit, start: w, s0: s, moved: false, orig: { x: r.x, y: r.y }, base: d }; }
+      else if (hit) say("Élément non modifiable pour l'instant : conservé tel quel.", "warn");
+      refresh();
+      return;
+    }
+    selection = null;
   }
   if (DRAW_TOOLS.has(tool)) { drag = { type: "draw", kind: tool, x0: snap(w.x), y0: snap(w.y), x1: snap(w.x), y1: snap(w.y) }; requestDraw(); return; }
   if (CLICK_TOOLS.has(tool)) { run(() => applyClickTool(d, tool, w, step(), surfaceReach(view.cam.zoom))); return; }   // (outils à pose par clic : src/editor/core/tools.js)
@@ -336,15 +367,16 @@ canvas.addEventListener("wheel", (e) => {
 
 function linkClick(hit) {
   const d = history.doc;
-  const ok = (r) => r && (r.kind === "plate" || r.kind === "trap" || r.kind === "trigger");
+  const ok = (r) => r && (r.kind === "plate" || r.kind === "trap" || r.kind === "trigger" || r.kind === "hint");   // BULLE D'AIDE : bouton → bulle
   if (!ok(hit)) { linkFrom = null; say("Cliquez un bouton ou un déclencheur, puis un piège (ou l'inverse).", "warn"); refresh(); return; }
   if (!linkFrom || sameRef(linkFrom, hit)) { linkFrom = sameRef(linkFrom, hit) ? null : hit; selection = hit; say(linkFrom ? "Maintenant, cliquez l'autre élément du lien (Échap : annuler)." : TOOL_HINTS.link); refresh(); return; }
   const plate = [linkFrom, hit].find((r) => r.kind === "plate" || r.kind === "trigger") || null;
-  const trap = [linkFrom, hit].find((r) => r.kind === "trap") || null;
+  const trap = [linkFrom, hit].find((r) => r.kind === "trap" || r.kind === "hint") || null;
   linkFrom = null;
-  if (!plate || !trap) { say("Un lien relie un bouton ou un déclencheur à un piège (porte, pointes…).", "warn"); refresh(); return; }
+  if (trap && trap.kind === "hint" && plate && plate.kind === "trigger") { say("Une bulle d'aide se relie à un bouton, un interrupteur ou un détecteur.", "warn"); refresh(); return; }
+  if (!plate || !trap) { say("Relier : cliquez ce qui commande (bouton, interrupteur, détecteur), puis ce qu'il actionne (porte, laser, pointes, portail, portail antigravité).", "warn"); refresh(); return; }
   const r = run(() => (plate.kind === "trigger" ? toggleTriggerLink(d, plate.id, trap.id) : toggleLink(d, plate.id, trap.id)));
-  if (r) say(r.linked ? `Lien ajouté : badge ${linkBadges(history.doc).traps[trap.id]} sur le bouton et le piège.` : "Lien retiré.", "good");
+  if (r) say(r.linked ? `Lien ajouté : badge ${linkBadges(history.doc)[trap.kind === "hint" ? "hints" : "traps"][trap.id]} sur le bouton et ${trap.kind === "hint" ? "la bulle" : "le piège"}.` : "Lien retiré.", "good");
 }
 
 // ---------------------------------------------------------------- clavier
@@ -649,6 +681,7 @@ async function start() {
   }
   if (relay) { $("btn-phone").hidden = false; $("btn-phone").addEventListener("click", showOnPhone); }
   const stored = loadStored();
+  renderStaticFolds();                                       // « Grille et affichage » : repliée ou non (réglages mémorisés)
   history = createHistory(emptyLevel(newLevelId("Nouveau niveau", [])));
   view.resize();
   await refreshPerso();

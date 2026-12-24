@@ -205,7 +205,7 @@ test("chargeur (G3) : inverseurs et GRAVITY_FLIP acceptés avec squad, stations,
   assert.doesNotThrow(() => REAL.buildLevel({ ...st, ...portals }), "stations + portails (G4)");
   assert.doesNotThrow(() => REAL.buildLevel({ ...sq, ...portals }), "squad + portails (G4)");
   assert.throws(() => REAL.buildLevel({ ...st, loops: { maxTicks: 60 }, ...portals }), /loops : portails refusés avec les boucles/);
-  assert.throws(() => REAL.buildLevel({ ...st, tether: { length: 300 }, ...portals }), /un portail couperait le fil/);
+  assert.doesNotThrow(() => REAL.buildLevel({ ...st, tether: { length: 300 }, ...portals }), "fil + portails (relais du fil, 22/12/2026)");
   assert.throws(() => REAL.buildLevel({ ...st, tether: { length: 300 }, gravityEvents: [{ tick: 10, gravity: -1 }] }), /gravityEvents/);
 });
 
@@ -255,7 +255,7 @@ const NO_REST = ["loader.js", "      if (!rests) fail(up", "      if (false) fai
 test("chargeur : une pastille d'inverseur qui flotte est refusée (message : où, et quoi faire) ; posée à 2 px près : acceptée", async () => {
   const floating = padRoom({ x: 500, y: 584, w: 44, h: 8 });                    // au-dessus de la tête du BLINDÉ (y 592), loin du sol
   const msg = loads(REAL, floating);
-  assert.match(msg, /inverseur "I" \(x 500, y 584\) : la pastille flotte\. Pose-la SUR un bloc/, msg);
+  assert.match(msg, /portail antigravité "I" \(x 500, y 584\) : la pastille flotte\. Pose-la SUR un bloc/, msg);
   assert.equal(loads(REAL, padRoom({ x: 500, y: 632, w: 44, h: 8 })), "accepté", "posée sur le sol");
   assert.equal(loads(REAL, padRoom({ x: 500, y: 630, w: 44, h: 8 })), "accepté", "2 px au-dessus du sol : toléré");
   assert.match(loads(REAL, padRoom({ x: 500, y: 629, w: 44, h: 8 })), /flotte/, "3 px : refusé");

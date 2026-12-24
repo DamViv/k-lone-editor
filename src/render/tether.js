@@ -63,7 +63,10 @@ export function spoolTurns(L, Lmax) {
  * @param {Object} state
  * @param {Object} level
  * @param {Object} b robot vivant, ou carcasse retenue (champ `tie`)
- * @returns {{pts:{x:number,y:number}[], look:string, sag:number, ratio:number, L:number}|null}
+ * PORTAIL = RELAIS (22/12/2026) : `gaps` liste les indices k de `pts` où le trait est LEVÉ entre pts[k-1] et pts[k] (le fil
+ * s'arrête au centre du portail d'entrée et repart du centre du portail de sortie) ; un fil qui passe par un portail est dessiné
+ * tendu (sans flèche).
+ * @returns {{pts:{x:number,y:number}[], gaps:number[], look:string, sag:number, ratio:number, L:number}|null}
  */
 export function ropeView(state, level, b) {
   const route = ropeRoute(state, level, b);                 // fil RÉEL du moteur (V2a : coins enroulés compris)
@@ -73,12 +76,27 @@ export function ropeView(state, level, b) {
   const slack = Math.max(0, (Lmax * ROPE.slackPct) / 100 - len) * S;
   const g = spoolGeometry(level, b.tie !== undefined ? b.tie : state.stations.findIndex((s) => s.robot === b.id));   // carcasse retenue : sa station
   // dessin : de la bobine au PREMIER point du fil réel (plus court chemin, souvent droit), puis les coins enroulés et le robot
-  const seen = ropePath(level, { x: Math.round(g.x * 16), y: Math.round(g.y * 16) }, mid[0]).path.concat(mid.slice(1));
+  const head = ropePath(level, { x: Math.round(g.x * 16), y: Math.round(g.y * 16) }, mid[0]).path, seen = head.concat(mid.slice(1));
   const pts = seen.map((p) => ({ x: p.x * S, y: p.y * S }));
   pts[0] = spoolExit(g, pts[1]);
+  const shift = head.length - 2, gaps = route.jumps.map((k) => k + shift + 1);   // indices dans `pts` (le début est redessiné depuis la bobine)
   // flèche au plus le quart de la longueur dessinée : un fil court (robot près de sa station) ne plonge pas
-  const sag = look === "SLACK" ? Math.min(ROPE.sagMax, slack * ROPE.sagK, polyLength(pts) / 4) : 0;
-  return { pts, look, sag, ratio: len / Lmax, L: len, curve: sag > 0 ? sagCurve(pts, sag, level.tether.rects) : null };
+  const sag = look === "SLACK" && !gaps.length ? Math.min(ROPE.sagMax, slack * ROPE.sagK, polyLength(pts) / 4) : 0;
+  return { pts, gaps, look, sag, ratio: len / Lmax, L: len, curve: sag > 0 ? sagCurve(pts, sag, level.tether.rects) : null };
+}
+
+/**
+ * Morceaux dessinables d'un fil : `pts` coupé aux sauts de portail (`gaps`).
+ * @param {{x:number,y:number}[]} pts
+ * @param {number[]} [gaps]
+ * @returns {{x:number,y:number}[][]}
+ */
+export function ropePieces(pts, gaps = []) {
+  const out = [];
+  let from = 0;
+  for (const k of gaps) { out.push(pts.slice(from, k)); from = k; }
+  out.push(pts.slice(from));
+  return out.filter((p) => p.length);
 }
 
 /** Longueur d'une polyligne (px). */
@@ -213,7 +231,8 @@ export function entryPoint(b, toward) {
  * elle, au même tick). Aucune entrée pour une carcasse sans fil.
  * @param {Object} state
  * @param {Object} level
- * @returns {{id:number, pts:{x:number,y:number}[], end:{x:number,y:number}, alpha:number, slack:boolean}[]}
+ * `gaps` : sauts de portail (trait levé, voir ropeView).
+ * @returns {{id:number, pts:{x:number,y:number}[], gaps:number[], end:{x:number,y:number}, alpha:number, slack:boolean}[]}
  */
 export function heldRopeViews(state, level) {
   const out = [];
@@ -228,7 +247,7 @@ export function heldRopeViews(state, level) {
     while (k > 0 && line[k].x >= l && line[k].x <= rr && line[k].y >= t && line[k].y <= b) k--;
     const end = entryPoint(c, line[k]), pts = line.slice(0, k + 1).concat([end]);
     const alpha = c.phase === "DISSOLVING" ? Math.max(0.12, Math.min(1, Math.max(0, c.phaseEndTick - state.tick) / ROPE.fadeTicks)) : 1;
-    out.push({ id: c.id, pts, end, alpha, slack: !!v.curve });
+    out.push({ id: c.id, pts, gaps: v.curve ? [] : v.gaps, end, alpha, slack: !!v.curve });
   }
   return out;
 }

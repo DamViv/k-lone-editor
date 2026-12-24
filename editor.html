@@ -30,8 +30,8 @@
   <div class="app">
     <aside class="palette" aria-label="Outils">
       <div id="tools"></div>
-      <div class="pgroup">
-        <h3>Grille</h3>
+      <div class="pgroup" data-fold="Grille et affichage">
+        <h3>Grille et affichage</h3>
         <label class="row"><span>Pas</span>
           <select id="grid-step" aria-label="Pas de la grille">
             <option value="0.0625">1/16 px</option><option value="8">8 px</option><option value="16">16 px</option><option value="32">32 px</option>
@@ -39,9 +39,6 @@
         </label>
         <button id="btn-grid" type="button" aria-pressed="true"></button>
         <p class="dim small">Alt maintenu : placement libre au 1/16 px.</p>
-      </div>
-      <div class="pgroup">
-        <h3>Affichage</h3>
         <button id="btn-links" type="button" aria-pressed="false"></button>
         <button id="btn-fit" type="button">Tout voir</button>
         <p class="dim small">Molette : zoom. Espace maintenu ou bouton du milieu : déplacer la vue.</p>

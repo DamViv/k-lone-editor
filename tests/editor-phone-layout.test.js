@@ -99,11 +99,11 @@ test("poignées : zone de toucher de 48 dp (demi-côté 24) ; toucher un objet :
   assert.ok(real.HIT_TOL >= 8);
 });
 
-test("tailles calculées (dp) : 915 × 412 en police 14, 640 × 360 en police plus petite ; colonne de 6 catégories tenue en hauteur", () => {
+test("tailles calculées (dp) : 915 × 412 en police 14, 640 × 360 en police plus petite ; colonne de 5 catégories (Dangers/Monstres fusionnés le 22/12/2026) tenue en hauteur", () => {
   const a = real.phoneLayout(915, 412), b = real.phoneLayout(640, 360);
   assert.equal(a.font, 14);
   assert.ok(b.font <= 14);
-  for (const lay of [a, b]) { assert.equal(lay.column.length, 6); assert.ok(lay.column.at(-1).y + lay.column.at(-1).h <= lay.B); assert.ok(lay.top.tool.w >= 48); }
+  for (const lay of [a, b]) { assert.equal(lay.column.length, 5); assert.ok(lay.column.at(-1).y + lay.column.at(-1).h <= lay.B); assert.ok(lay.top.tool.w >= 48); }
 });
 
 // ---- défauts réintroduits : chaque règle doit les voir

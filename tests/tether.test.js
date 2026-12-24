@@ -47,17 +47,18 @@ test("racine carrée entière exacte sans Math.sqrt (plancher), jusqu'aux distan
   }
 });
 
-test("chargement : tether {length} en px (40 à 2000), exige des stations ; refuse boucles, portails, gravité ; absent = aucun champ", () => {
+test("chargement : tether {length} en px (40 à 2000), exige des stations ; refuse la gravité programmée ; permet portails et boucles ; absent = aucun champ", () => {
   const lv = buildLevel(json({ len: 150 }));
   assert.equal(lv.tether.length, 150 * 16);
   assert.ok(Array.isArray(lv.tether.corners) && Array.isArray(lv.tether.vis), "coins et graphe calculés au chargement");
   assert.equal(buildLevel(json()).tether, undefined, "sans tether : aucun champ");
   const bad = (o, re) => assert.throws(() => buildLevel(o), re);
   for (const length of [39, 2001, 150.5, "150"]) bad({ ...json(), tether: { length } }, /tether/);
-  bad({ ...json({ len: 150 }), loops: { maxTicks: 180 } }, /boucles/);
+  assert.doesNotThrow(() => buildLevel({ ...json({ len: 150 }), loops: { maxTicks: 180 } }), "boucles permises (22/12/2026)");
   bad({ ...json({ len: 150 }), gravityEvents: [{ tick: 10, gravity: -1 }] }, /gravité/);
   bad({ id: "x", width: 640, entry: { x: 100, y: 600 }, exit: { x: 500, y: 560, w: 40, h: 80 }, terrain: WALLS, tether: { length: 150 } }, /stations/);
-  bad({ ...json({ len: 150 }), traps: [{ id: "a", type: "PORTAL", rect: { x: 300, y: 632, w: 44, h: 8 }, params: { pair: "b" } }, { id: "b", type: "PORTAL", rect: { x: 900, y: 632, w: 44, h: 8 }, params: {} }] }, /portails/);
+  // portails permis depuis le 22/12/2026 (relais du fil, tests/tether-portal.test.js)
+  assert.doesNotThrow(() => buildLevel({ ...json({ len: 150 }), traps: [{ id: "a", type: "PORTAL", rect: { x: 300, y: 632, w: 44, h: 8 }, params: { pair: "b" } }, { id: "b", type: "PORTAL", rect: { x: 900, y: 632, w: 44, h: 8 }, params: {} }] }));
 });
 
 test("niveau SANS fil : le robot court librement sur 1000 px, aucun champ hung ; un fil jamais tendu donne le MÊME hash à chaque tick", () => {

@@ -65,7 +65,9 @@ test("dessin : le jeu garde son écran de victoire et son menu ; avec gameScreen
  */
 async function runEssai(playUrl) {
   const frames = [];
-  globalThis.document = { createElement: () => fakeCanvas() };
+  // (calque des bulles d'aide de play.js : un élément posé dans body)
+  const fakeEl = () => Object.assign(fakeCanvas(), { style: {}, setAttribute() {}, appendChild: (x) => x, remove() {} });
+  globalThis.document = { createElement: fakeEl, createTextNode: (t) => ({ t }), body: { appendChild: (x) => x } };
   globalThis.window = { devicePixelRatio: 1 };
   globalThis.requestAnimationFrame = (fn) => { frames.push(fn); return frames.length; };
   globalThis.cancelAnimationFrame = () => {};
@@ -101,8 +103,8 @@ test("essai de l'éditeur PC : la solution gagne, et aucun « NIVEAU TERMINÉ »
 /** Copie de src/ et editor/play.js avec UN défaut ; renvoie l'URL de play.js copié. */
 function mutant(name, rel, from, to) {
   const root = path.join(TMP, name);
-  fs.cpSync(path.join(ROOT, "src"), path.join(root, "src"), { recursive: true, filter: (p) => !/\.mutant-/.test(p) })   // (copies mutantes posées un instant par d'autres tests en parallèle);
-  fs.mkdirSync(path.join(root, "editor"), { recursive: true, filter: (p) => !/\.mutant-/.test(p) })   // (copies mutantes posées un instant par d'autres tests en parallèle);
+  fs.cpSync(path.join(ROOT, "src"), path.join(root, "src"), { recursive: true, filter: (p) => !/\.mutant-/.test(p) });   // (copies mutantes posées un instant par d'autres tests en parallèle)
+  fs.mkdirSync(path.join(root, "editor"), { recursive: true, filter: (p) => !/\.mutant-/.test(p) });   // (copies mutantes posées un instant par d'autres tests en parallèle)
   fs.copyFileSync(path.join(ROOT, "editor", "play.js"), path.join(root, "editor", "play.js"));
   const f = path.join(root, ...rel.split("/")), src = fs.readFileSync(f, "utf8").replace(/\r\n/g, "\n");
   assert.equal(src.split(from).length, 2, `défaut « ${name} » : motif absent ou multiple dans ${rel}`);
@@ -121,4 +123,60 @@ test("défaut réintroduit : le dessin ignore l'option gameScreens : vu", async 
   const url = mutant("option-ignoree", "src/render/renderer.js", "const gameScreens = opts.gameScreens !== false;", "const gameScreens = true;");
   const r = await runEssai(url);
   assert.ok(r.texts.includes(WIN_TEXT));
+});
+
+/**
+ * Essai joué au CLAVIER avec le vrai play.js : → tenue jusqu'à l'ouverture de la bulle, relâchée PENDANT la bulle, puis OK.
+ * Renvoie la position du robot à l'OK et 90 images plus tard (le robot doit s'arrêter, pas repartir).
+ */
+async function runHeldKey(playUrl) {
+  const frames = [];
+  const fakeEl = () => Object.assign(fakeCanvas(), { style: {}, setAttribute() {}, appendChild: (x) => x, replaceChildren() {}, remove() {}, addEventListener() {}, getBoundingClientRect: () => ({ left: 0, top: 0, width: 1280, height: 720 }) });
+  globalThis.document = { createElement: fakeEl, createTextNode: (t) => ({ t }), body: { appendChild: (x) => x } };
+  globalThis.window = { devicePixelRatio: 1 };
+  globalThis.requestAnimationFrame = (fn) => { frames.push(fn); return frames.length; };
+  globalThis.cancelAnimationFrame = () => {};
+  try {
+    const { createPlayer } = await import(playUrl);
+    const canvas = Object.assign(fakeCanvas(), { getBoundingClientRect: () => ({ left: 0, top: 0, width: 1280, height: 720 }) });
+    const player = createPlayer({ canvas, reducedMotion: true, onWin: () => {}, onReplayEnd: () => {}, onExit: () => {} });
+    const doc = { ...corridor(), exit: { x: 1180, y: 560, w: 40, h: 80 }, hints: [{ id: "a", x: 400, y: 560, text: "Saute avec {saut}", zone: { x: 300, y: 500, w: 100, h: 140 } }] };
+    player.start(doc, buildLevel(doc), "play");
+    let t = 0;
+    const run = (n) => { for (let i = 0; i < n; i++) { const fn = frames.shift(); if (!fn) return; t += 1000 / 60; fn(t); } };
+    const ev = (type, code) => ({ type, code, key: code, repeat: false, preventDefault() {} });
+    run(5);
+    player.key(ev("keydown", "ArrowRight"));
+    for (let i = 0; i < 600 && !player.hints.isOpen(); i++) run(1);
+    assert.ok(player.hints.isOpen(), "le robot entre dans la zone : la bulle s'ouvre");
+    assert.ok(player.state.robot.x > 300 * 16 - player.state.robot.w, "il y est bien allé en marchant (sinon le test ne prouverait rien)");
+    player.key(ev("keyup", "ArrowRight"));                                 // le joueur lâche → pendant la bulle
+    run(10);
+    player.hints.close();                                                  // OK
+    run(1);
+    const x0 = player.state.robot.x;
+    run(90);
+    const x1 = player.state.robot.x;
+    player.stop();
+    return { x0, x1 };
+  } finally {
+    delete globalThis.document; delete globalThis.window; delete globalThis.requestAnimationFrame; delete globalThis.cancelAnimationFrame;
+  }
+}
+
+test("bulle d'aide (essai PC) : → tenue à l'ouverture et lâchée pendant la bulle : après OK le robot ne repart PAS", async () => {
+  const r = await runHeldKey(pathToFileURL(path.join(ROOT, "editor", "play.js")).href);
+  assert.ok(r.x1 - r.x0 < 16 * 40, `le robot s'arrête (élan seulement) : ${(r.x1 - r.x0) / 16} px en 90 images`);
+});
+
+test("défaut réintroduit : l'ancien code (relâchement avalé, rien relâché à l'ouverture) : le robot repart tout seul, vu", async () => {
+  const url = mutant("touche-coincee", "editor/play.js", "onOpen: release, ", "");
+  const f = fileURLToPath(url), src = fs.readFileSync(f, "utf8");
+  const fix = "onClose: () => { release(); ";
+  let src2 = src; assert.equal(src2.split(fix).length, 2); src2 = src2.replace(fix, "onClose: () => { ");
+  const from = '&& e.type === "keydown") {', to = ") { if (e.type !== \"keydown\") return;";
+  assert.equal(src2.split(from).length, 2);
+  fs.writeFileSync(f, src2.replace(from, to));
+  const r = await runHeldKey(url);
+  assert.ok(r.x1 - r.x0 > 16 * 100, `le robot repart : ${(r.x1 - r.x0) / 16} px en 90 images`);
 });

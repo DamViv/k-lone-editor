@@ -7,7 +7,7 @@
 //
 // Types de pièges :
 //   SPIKES       : toujours mortelles (sauf pour le BLINDÉ) ; rétractées si une plaque liée est pressée.
-//   CRUMBLE      : IDLE (solide) -> ARMED (tremble, delayTicks) -> DONE (disparu).
+//   CRUMBLE      : IDLE (solide) -> ARMED (tremble, delayTicks) -> DONE (disparu). Armé par un robot posé dessus (stepCrumbles) ou un trigger.
 //   LASER        : un FAISCEAU parti d'un émetteur ("TOP"|"BOTTOM"|"LEFT"|"RIGHT" de son rect), arrêté par
 //                  le premier solide rencontré : terrain, porte fermée ET CARCASSE. Une carcasse posée
 //                  sur l'émetteur, ou en travers, le bloque donc (c'est son "bouclier").
@@ -28,6 +28,7 @@ import { tempoFlip } from "./tempo.js";
 import { afterGravityChange } from "./invert.js";
 import { frozenInTransit } from "./gates.js";
 import { FLIP_WARN_TICKS } from "./constants.js";
+import { dirOf } from "./sense.js";
 
 // ---------------------------------------------------------------- lasers
 
@@ -148,6 +149,28 @@ export function activateTrap(state, level, i, events, by = "ROBOT") {
 }
 
 /**
+ * SOL FRIABLE SOUS LES PIEDS (22/12/2026) : un bloc CRUMBLE au repos s'ARME dès qu'un robot VIVANT (contrôlé ou en veille)
+ * est posé dessus, dans le sens de SA gravité (sur le dessus au sol, sur le dessous au plafond) ; puis il tremble pendant
+ * delayTicks et disparaît (updateTraps). Les carcasses ne l'arment pas (« sous les pieds » d'un robot). Un bloc traversable
+ * n'est pas solide : jamais armé ainsi. Un déclencheur peut toujours l'armer aussi.
+ * @param {Object} state
+ * @param {Object} level
+ * @param {Object[]} events
+ */
+export function stepCrumbles(state, level, events) {
+  const traps = level.traps || [];
+  for (let i = 0; i < traps.length; i++) {
+    const def = traps[i];
+    if (def.type !== "CRUMBLE" || def.ghost || state.traps[i].state !== "IDLE") continue;
+    const r = def.rect, bodies = state.robot ? [state.robot, ...(state.others || [])] : (state.others || []);
+    for (const b of bodies) {
+      if (frozenInTransit(state, b) || !(b.x < r.x + r.w && r.x < b.x + b.w)) continue;
+      if (dirOf(state, b) > 0 ? r.y === b.y + b.h : r.y + r.h === b.y) { activateTrap(state, level, i, events, "ROBOT"); break; }
+    }
+  }
+}
+
+/**
  * Tire les triggers touchés par le robot (ou par un Janitor `firesTriggers`). Une seule fois.
  * @param {Object} state
  * @param {Object} level
@@ -233,6 +256,14 @@ export function stepPlates(state, level, events) {
   //   état = mémoire inversée si le seuil de boutons maintenus est atteint. Sans bouton à impulsion, la mémoire ne bouge jamais : c'est l'ancien comportement.
   for (let t = 0; t < traps.length; t++) {
     const def = traps[t], ts = state.traps[t];
+    if (def.type === "GRAVITY_FLIP") {
+      // INVERSEUR DE GRAVITÉ GLOBAL commandé (22/12/2026) : CHAQUE enfoncement d'une commande reliée (quel que soit le mode du
+      // lien) retourne la gravité de tout le niveau ; pendant l'annonce (plusieurs robots, sans action du joueur), rien de plus
+      if (plates.some((p, i) => rose[i] && p.links.some((l) => l.id === def.id)) && ts.state !== "ARMED") {
+        ts.state = "IDLE";
+        activateTrap(state, level, t, events, "ROBOT");
+      }
+    }
     let holdCount = 0, holdPressed = 0;
     for (let i = 0; i < plates.length; i++) {
       for (const l of plates[i].links) {

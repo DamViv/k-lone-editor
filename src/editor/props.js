@@ -7,7 +7,7 @@ import { WORLD_H } from "./core/doc.js";
 import { toolState, valueState } from "./core/rules.js";
 import { CHASSIS_IDS, optionOf } from "./core/options.js";
 import { notesOf, MINIMAP_WARN_WIDTH } from "./core/settings.js";
-import { DEFAULT_START_ON } from "../core/loader.js";
+import { DEFAULT_START_ON, HINT_TEXT_MAX } from "../core/loader.js";
 import { LOOP_TICKS_DEFAULT, TETHER_MIN_PX, TETHER_MAX_PX } from "../core/constants.js";
 
 /** Mots affichés pour les valeurs énumérées (jamais la couleur seule). */
@@ -132,8 +132,11 @@ export function createProps(root, api) {
     }
     if (t.type === "LASER") pulseField(doc, sel, p.pulse);
     for (const k of TRAP_OPTIONS[t.type] || []) root.append(optField(doc, sel, k, p[k.split(".")[1]], ctx));
-    if (t.type === "GRAVITY_FLIP") root.append(el("p", { class: "dim small" }, "Le toucher inverse la gravité de tout le niveau. Un déclencheur ou un nettoyeur peut aussi la tirer."));
-    hiddenGhost(doc, sel, t, "trap", ctx);
+    if (t.type === "GRAVITY_FLIP") root.append(el("p", { class: "dim small" }, "Retourne la gravité de tout le niveau à chaque appui d'une commande reliée (bouton, interrupteur ou détecteur : outil Relier). Le toucher ne le déclenche pas."));
+    if (t.type === "CRUMBLE") {                                        // SOL FRIABLE : toujours visible et solide ; seul le délai se règle
+      root.append(el("p", { class: "dim small" }, "S'effondre quand un robot s'y pose : il tremble pendant le délai, puis disparaît. Un déclencheur peut aussi le faire tomber."));
+      if (t.hidden || t.ghost) hiddenGhost(doc, sel, t, "trap", ctx);  // (seulement pour retirer un réglage d'un ancien niveau)
+    } else hiddenGhost(doc, sel, t, "trap", ctx);
   }
   /** LASER PULSÉ : période, durée allumée, décalage (ticks) ; 0 < allumé < période (règle laser-pulse). */
   function pulseField(doc, sel, pulse) {
@@ -155,14 +158,24 @@ export function createProps(root, api) {
     for (const o of others) box.append(optButton(ids.includes(o.id), o.id, OK, () => api.act("requires", pl.id, ids.includes(o.id) ? ids.filter((x) => x !== o.id) : [...ids, o.id], (rq && rq.mode) || "ONCE")));
     root.append(box);
     if (ids.length) root.append(choice("Prérequis", [["ONCE", "activés une fois"], ["HELD", "tenus en même temps"]], (rq && rq.mode) || "ONCE", (v) => api.act("requires", pl.id, ids, v)));
-    hiddenGhost(doc, sel, pl, "plate", ctx);
+    if (pl.kind === "DETECTOR") {                                      // DÉTECTEUR : seulement visible / invisible (révélé au premier contact, puis translucide)
+      // trois choix : visible / invisible révélé au toucher (`hidden`) / invisible pour toujours (`secret`, jamais révélé)
+      const look = pl.secret === true ? "ALWAYS" : pl.hidden === true ? "TOUCH" : "SHOWN";
+      root.append(choice("Détecteur", [["SHOWN", "visible"], ["TOUCH", "invisible (apparaît quand on le touche)"], ["ALWAYS", "invisible (pour toujours)"]], look, (v) => {
+        if (v !== "TOUCH" && pl.hidden === true) api.act("option", sel, "plate.hidden", null);
+        if (v !== "ALWAYS" && pl.secret === true) api.act("option", sel, "plate.secret", null);
+        if (v === "TOUCH") api.act("option", sel, "plate.hidden", true);
+        if (v === "ALWAYS") api.act("option", sel, "plate.secret", true);
+      }, () => OK));
+      if (pl.ghost) root.append(optField(doc, sel, "plate.ghost", pl.ghost, ctx));   // (seulement pour retirer un réglage d'un ancien niveau)
+    } else hiddenGhost(doc, sel, pl, "plate", ctx);
   }
   /** Réglages d'un nettoyeur : cible, vitesses, activation. */
   function cleanerOptions(doc, sel, c) {
     const ctx = { cleaner: c };
     for (const k of CLEANER_OPTIONS) root.append(optField(doc, sel, k, c[k.split(".")[1]], ctx));
     const a = c.activation || { type: "ALWAYS" }, trig = (doc.triggers || []).map((t) => t.id);
-    root.append(choice("Activation", [["ALWAYS", "dès le départ"], ["TIMER", "au bout d'un temps"], ["TRIGGER", "par un déclencheur"]], a.type,
+    root.append(choice("Activation", [["ALWAYS", "dès le départ"], ["TIMER", "au bout d'un temps"], ...(a.type === "TRIGGER" ? [["TRIGGER", "par un déclencheur (ancien niveau)"]] : [])], a.type,
       (v) => api.act("activation", c.id, v === "TIMER" ? { type: v, atTick: 600 } : v === "TRIGGER" ? { type: v, triggerId: trig[0] } : { type: v }),
       (v) => valueState(doc, "cleaner.activation", v, { cleaner: c, triggerId: trig[0] })));
     if (a.type === "TIMER") root.append(int("Activé au tick (60 par seconde)", a.atTick, (v) => api.act("activation", c.id, { type: "TIMER", atTick: v }), { min: 0 }));
@@ -215,28 +228,32 @@ export function createProps(root, api) {
       }
       trapOptions(doc, sel, t);
       const plates = (doc.plates || []).filter((pl) => linksOfPlate(doc, pl).some((l) => l.id === t.id));
+      const quiet = t.type === "CRUMBLE" && !plates.length && !(doc.triggers || []).some((x) => (x.trapIds || []).includes(t.id));   // sol friable que rien ne commande : pas de liste vide
       const box = el("div", { class: "field" }, el("div", { class: "flabel" }, badges.traps[t.id] ? `Commandé par (badge ${badges.traps[t.id]})` : "Commandé par"));
-      if (!plates.length) box.append(el("p", { class: "dim small" }, "Aucun bouton. Outil LIEN : cliquez un bouton puis ce piège."));
+      if (!plates.length) box.append(el("p", { class: "dim small" }, "Rien ne le commande. Outil Relier : cliquez un bouton ou un détecteur, puis cet objet."));
       for (const pl of plates) box.append(el("p", { class: "small" }, `${pl.id}`));
       for (const tg of (doc.triggers || []).filter((x) => (x.trapIds || []).includes(t.id))) box.append(el("p", { class: "small" }, `déclencheur ${tg.id}`));
-      root.append(box);
+      if (!quiet) root.append(box);
     }
     if (sel.kind === "trigger") {
       const tg = doc.triggers.find((x) => x.id === sel.id), ids = tg.trapIds || (tg.trap ? [tg.trap] : []);
       const box = el("div", { class: "field" }, el("div", { class: "flabel" }, "Actionne (au passage d'un robot)"));
-      if (!ids.length) box.append(el("p", { class: "small" }, "△ Aucun piège : le jeu refuse un déclencheur vide. Outil LIEN : cliquez ce déclencheur puis un piège."));
+      if (!ids.length) box.append(el("p", { class: "small" }, "△ Aucun piège : le jeu refuse un déclencheur vide. Outil Relier : cliquez ce déclencheur puis un piège."));
       for (const id of ids) box.append(el("div", { class: "linkrow" }, el("span", { class: "badge" }, badges.traps[id] || "?"), el("span", { class: "grow" }, id),
         optButton(false, "Retirer", ids.length > 1 ? OK : { ok: false, reasons: ["Au moins un piège."] }, () => api.act("triggerLink", tg.id, id))));
       root.append(box);
     }
+    if (sel.kind === "hint") hintOptions(doc, doc.hints.find((x) => x.id === sel.id), badges);
     if (sel.kind === "purge") { const z = doc.purgeZones.find((x) => x.id === sel.id); root.append(optField(doc, sel, "purgeZone.dissolveDelayTicks", z.dissolveDelayTicks, {})); }
     if (sel.kind === "cleaner") cleanerOptions(doc, sel, doc.cleaners.find((x) => x.id === sel.id));
     if (sel.kind === "plate") {
       const pl = doc.plates.find((x) => x.id === sel.id);
       root.append(choice("Bouton", [["UP", "au sol"], ["DOWN", "au plafond"]], pl.facing === "DOWN" ? "DOWN" : "UP", (v) => api.act("prop", sel, "facing", v)));
       const box = el("div", { class: "field" }, el("div", { class: "flabel" }, "Liens"));
-      const links = linksOfPlate(doc, pl);
-      if (!links.length) box.append(el("p", { class: "dim small" }, "Aucun lien. Outil LIEN : cliquez ce bouton puis une porte."));
+      const links = linksOfPlate(doc, pl), shows = (doc.hints || []).filter((h) => h && h.when === "button" && h.button === pl.id);
+      for (const h of shows) box.append(el("div", { class: "linkrow" }, el("span", { class: "badge" }, badges.hints[h.id] || "?"), el("span", { class: "grow" }, `montre la bulle ${h.id}`),
+        el("button", { type: "button", on: { click: () => api.act("unlink", pl.id, h.id) } }, "Retirer")));
+      if (!links.length && !shows.length) box.append(el("p", { class: "dim small" }, "Aucun lien. Outil Relier : cliquez ce bouton, puis ce qu'il doit actionner (porte, laser, portail…)."));
       for (const l of links) {
         const sel2 = el("select", { "aria-label": `mode du lien vers ${l.id}`, on: { change: (ev) => api.act("linkMode", pl.id, l.id, ev.target.value) } });
         for (const [m, t] of Object.entries(LINK_MODE_LABELS)) sel2.append(el("option", { value: m, selected: (l.mode || "HOLD") === m }, t));
@@ -269,8 +286,9 @@ export function createProps(root, api) {
     if (!cps.length) root.append(el("p", { class: "dim small" }, "Aucun point de contrôle : posez-en un (outil ⚑) pour verrouiller cette station."));
     root.append(choice("Gravité de cette station", [[1, "↓ au sol"], [-1, "↑ au plafond"]], st.gravity === -1 ? -1 : 1,
       (v) => api.act("stationGravity", st.id, v), (v) => valueState(doc, "station.gravity", v, { station: st, printer: { kind: "station", id: st.id } })));
-    const tmode = st.tether === undefined ? "LEVEL" : st.tether === null ? "NONE" : "OWN";
-    root.append(choice("Fil de cette station", [["LEVEL", doc.tether ? `celui du niveau (${doc.tether.length} px)` : "celui du niveau (aucun)"], ["NONE", "aucun"], ["OWN", "le sien"]], tmode,
+    // FIL : chaque station règle le sien (aucun / un fil de N px). « Celui du niveau » n'est proposé que si un ancien niveau a un fil de niveau.
+    const tmode = st.tether === undefined ? (doc.tether ? "LEVEL" : "NONE") : st.tether === null ? "NONE" : "OWN";
+    root.append(choice("Fil de cette station", [...(doc.tether ? [["LEVEL", `celui du niveau (${doc.tether.length} px)`]] : []), ["NONE", "aucun"], ["OWN", "un fil"]], tmode,
       (v) => api.act("stationTether", st.id, v === "LEVEL" ? undefined : v === "NONE" ? null : (doc.tether ? doc.tether.length : 400)),
       (v) => (v === "LEVEL" ? OK : valueState(doc, "station.tether", v === "NONE" ? null : 400, { station: st }))));
     if (tmode === "OWN") root.append(int(`Longueur du fil (${TETHER_MIN_PX} à ${TETHER_MAX_PX} px)`, st.tether, (v) => api.act("stationTether", st.id, v), { min: TETHER_MIN_PX, max: TETHER_MAX_PX }));
@@ -278,7 +296,7 @@ export function createProps(root, api) {
 
   /** Corps de départ : tous les corps ; un corps non proposé est ajouté aux corps proposés. Grisé avec une équipe (raison). */
   function startField(doc) {
-    root.append(choice("Corps de départ", [[null, "le premier proposé"], ...CHASSIS_IDS.map((c) => [c, nameOf(c)])], doc.startChassis === undefined ? null : doc.startChassis,
+    root.append(choice("Corps de départ", CHASSIS_IDS.map((c) => [c, nameOf(c)]), doc.startChassis === undefined ? rosterOf(doc)[0] : doc.startChassis,   // absent : le jeu prend le 1er corps proposé, montré choisi
       (v) => api.act("startChassis", v), (v) => startChassisState(doc, v)));
     if (doc.team) root.append(el("p", { class: "dim small" }, "Avec une équipe finie, le premier robot est le premier de l'équipe (réglages du niveau)."));
   }
@@ -336,8 +354,8 @@ export function createProps(root, api) {
     root.append(el("h3", {}, "Spéciaux"));
     if (doc.loops) root.append(el("div", { class: "field" }, int("Boucles : durée d'un enregistrement (30 à 600 ticks)", doc.loops.maxTicks, (v) => api.act("loops", v), { min: 30, max: 600 }), optButton(false, "Retirer les boucles", OK, () => api.act("loops", null))));
     else root.append(el("div", { class: "field" }, el("div", { class: "flabel" }, "Boucles : absentes"), optButton(false, "Ajouter les boucles", toolState(doc, "loops"), () => api.act("loops", LOOP_TICKS_DEFAULT))));
-    if (doc.tether) root.append(el("div", { class: "field" }, int(`Fil du niveau (${TETHER_MIN_PX} à ${TETHER_MAX_PX} px ; une station peut avoir le sien)`, doc.tether.length, (v) => api.act("tether", v), { min: TETHER_MIN_PX, max: TETHER_MAX_PX }), optButton(false, "Retirer le fil du niveau", OK, () => api.act("tether", null))));
-    else root.append(el("div", { class: "field" }, el("div", { class: "flabel" }, "Fil du niveau : absent"), optButton(false, "Ajouter un fil (400 px)", toolState(doc, "tether"), () => api.act("tether", 400))));
+    if (doc.tether) root.append(el("div", { class: "field" }, int(`Fil du niveau, ancien réglage (${TETHER_MIN_PX} à ${TETHER_MAX_PX} px) : longueur des stations réglées sur « celui du niveau »`, doc.tether.length, (v) => api.act("tether", v), { min: TETHER_MIN_PX, max: TETHER_MAX_PX }), optButton(false, "Retirer le fil du niveau", OK, () => api.act("tether", null))));
+    else if (doc.stations) root.append(el("p", { class: "dim small" }, "Fil : chaque station règle le sien (sélectionnez une station)."));
     root.append(choice("Difficulté affichée", [1, 2, 3, 4, 5].map((v) => [v, "★".repeat(v)]), doc.difficulty === undefined ? 1 : doc.difficulty, (v) => api.act("difficulty", v)));
     const tags = el("input", { type: "text", value: (doc.tags || []).join(", "), "aria-label": "Étiquettes, séparées par des virgules" });
     tags.addEventListener("change", () => api.act("tags", tags.value.split(",")));
@@ -347,6 +365,23 @@ export function createProps(root, api) {
     notes.addEventListener("change", () => api.act("notes", notes.value.split("\n")));
     root.append(el("label", { class: "field" }, el("div", { class: "flabel" }, "Notes de conception (une par ligne, gardées à l'export)"), notes));
     root.append(int("Contrôles : densité, alerte au-delà de (px sans rien à lire)", state.prefs ? state.prefs.density : 1280, (v) => { if (v >= 320) api.act("density", v); }, { min: 320 }));
+  }
+
+  /** BULLE D'AIDE : texte (80 caractères, affiché comme texte seul), ce qui la montre, ce qui la fait disparaître. */
+  function hintOptions(doc, h, badges) {
+    const text = el("input", { type: "text", value: h.text || "", maxlength: String(HINT_TEXT_MAX), "aria-label": "Texte de la bulle" });
+    text.addEventListener("change", () => api.act("hint", h.id, { text: text.value }));
+    root.append(el("label", { class: "field" }, el("div", { class: "flabel" }, `Texte (${HINT_TEXT_MAX} caractères au plus)`), text));
+    root.append(el("p", { class: "dim small" }, "Jetons : {gauche} {droite} {saut} {off} deviennent le bouton du téléphone ou la touche du clavier."));
+    const box = el("div", { class: "field" }, el("div", { class: "flabel" }, "Apparaît"));
+    if (h.when === "button") {
+      box.append(el("div", { class: "linkrow" }, el("span", { class: "badge" }, badges.hints[h.id] || "?"), el("span", { class: "grow" }, `quand « ${h.button} » est enfoncé`),
+        optButton(false, "Revenir à une zone", OK, () => api.act("unlink", h.button, h.id))));
+    } else box.append(el("p", { class: "dim small" }, "Quand le robot dirigé entre dans sa zone (poignées). Pour un bouton, un interrupteur ou un détecteur : outil Relier, ce bouton puis cette bulle."));
+    root.append(box);
+    root.append(el("p", { class: "dim small" }, "En jeu : grand panneau au centre, jeu en pause jusqu'à OK (ou Entrée sur PC) ; une fois fermée, elle ne revient pas (sauf en recommençant le niveau)."));
+    // (« Disparaît après un geste » retiré le 24/12/2026 : c'est OK qui ferme la bulle ; un ancien réglage se retire ici)
+    if (h.until !== undefined) root.append(optButton(false, `Retirer l'ancien réglage « until : ${h.until} » (sans effet)`, OK, () => api.act("hint", h.id, { until: null })));
   }
 
   function levelSettings(doc, status, state) {

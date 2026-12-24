@@ -9,7 +9,7 @@ import { stationGeometry, drawLock } from "../render/stations.js";
 import { CHASSIS } from "../core/chassis.js";
 import { contentBox, clientToSurface, surfaceToWorld, worldToSurface, inSquare } from "../render/coords.js";
 
-const COL = { station: "#39e0ff", squad: "#5fb4cc", checkpoint: "#5cff9d", bg: "#070910", world: "#0d1020", grid: "#1a2140", gridMajor: "#24305a", frame: "#39e0ff", block: "#2a3560", blockLine: "#5a76c8", spikes: "#ff5c7a", door: "#ffcc4d", plate: "#5cff9d", entry: "#39e0ff", exit: "#c58bff", other: "#9aa3c0", crumble: "#c79a5a", laser: "#ff3b5c", flip: "#ff3fa8", portal: "#b07bff", inverter: "#ff3fa8", trigger: "#ffcc4d", purge: "#7fd6ff", cleaner: "#ff9d3b", sel: "#39e0ff", text: "#e6e9f5", link: "#ffffff" };
+const COL = { station: "#39e0ff", squad: "#5fb4cc", checkpoint: "#5cff9d", bg: "#070910", world: "#0d1020", grid: "#1a2140", gridMajor: "#24305a", frame: "#39e0ff", block: "#2a3560", blockLine: "#5a76c8", spikes: "#ff5c7a", door: "#ffcc4d", plate: "#5cff9d", entry: "#39e0ff", exit: "#c58bff", other: "#9aa3c0", crumble: "#c79a5a", laser: "#ff3b5c", flip: "#ff3fa8", portal: "#b07bff", inverter: "#ff3fa8", trigger: "#ffcc4d", purge: "#7fd6ff", hint: "#7affd6", cleaner: "#ff9d3b", sel: "#39e0ff", text: "#e6e9f5", link: "#ffffff" };
 /** Demi-côté (px d'écran) d'une poignée DESSINÉE, et de sa zone de clic (le dessin + 4 px de tolérance, à tous les zooms). */
 export const HANDLE_DRAW_PX = 5, HANDLE_PX = 9;
 const HANDLES = ["nw", "n", "ne", "e", "se", "s", "sw", "w"];
@@ -125,7 +125,7 @@ export function createView(canvas, env = {}) {
     drawGrid(m.grid, W, px);
     if (doc.view && typeof doc.view.x === "number") { ctx.setLineDash([8 * px, 6 * px]); ctx.strokeStyle = COL.other; ctx.lineWidth = 2 * px; ctx.strokeRect(doc.view.x, doc.view.y, doc.view.w, doc.view.h); ctx.setLineDash([]); }
     const els = elementsOf(doc);
-    for (const e of els) drawElement(doc, e, px);
+    for (const e of els) drawElement(doc, e, px, m.selection);
     ctx.strokeStyle = COL.frame; ctx.lineWidth = 2 * px; ctx.strokeRect(0, 0, W, WORLD_H);
 
     // --- passe écran : liens, étiquettes, badges, sélection (tailles fixes à l'écran, lisibles à tout zoom)
@@ -140,19 +140,19 @@ export function createView(canvas, env = {}) {
       ctx.fillText(`▭ Vue fixe ${doc.view.w} × ${doc.view.h}`, p.x + 5, p.y + 14, VIEW_TAG.w - 10);
     }
     const rectById = {};
-    for (const e of els) if (e.ref.kind === "trap" || e.ref.kind === "plate" || e.ref.kind === "trigger") rectById[e.ref.kind + ":" + e.ref.id] = e.rect;
+    for (const e of els) if (e.ref.kind === "trap" || e.ref.kind === "plate" || e.ref.kind === "trigger" || e.ref.kind === "hint") rectById[e.ref.kind + ":" + e.ref.id] = e.rect;
     const sel = m.selection;
     for (const pr of linkPairs(doc)) {
-      const show = m.showAllLinks || (sel && ((sel.kind === "plate" && sel.id === pr.plate) || (sel.kind === "trigger" && sel.id === pr.trigger) || (sel.kind === "trap" && sel.id === pr.trap)));
+      const show = m.showAllLinks || (sel && ((sel.kind === "plate" && sel.id === pr.plate) || (sel.kind === "trigger" && sel.id === pr.trigger) || (sel.kind === "trap" && sel.id === pr.trap) || (sel.kind === "hint" && sel.id === pr.hint)));
       if (!show) continue;
-      const a = pr.trigger ? rectById["trigger:" + pr.trigger] : rectById["plate:" + pr.plate], b = rectById["trap:" + pr.trap];
-      if (a && b) linkLine(a, b, pr.trigger ? "déclenche" : LINK_MODE_LABELS[pr.mode] || pr.mode);
+      const a = pr.trigger ? rectById["trigger:" + pr.trigger] : rectById["plate:" + pr.plate], b = pr.hint ? rectById["hint:" + pr.hint] : rectById["trap:" + pr.trap];
+      if (a && b) linkLine(a, b, pr.trigger ? "déclenche" : pr.hint ? "montre" : LINK_MODE_LABELS[pr.mode] || pr.mode);
     }
     if (m.linkFrom && m.cursor) { const a = els.find((e) => sameRef(e.ref, m.linkFrom)); if (a) linkLine(a.rect, { x: m.cursor.x, y: m.cursor.y, w: 0, h: 0 }, "lien…"); }
     for (const e of els) elementLabel(e);
     const badges = linkBadges(doc);
     for (const e of els) {
-      const letters = e.ref.kind === "trap" ? (badges.traps[e.ref.id] ? [badges.traps[e.ref.id]] : null) : e.ref.kind === "plate" ? badges.plates[e.ref.id] : e.ref.kind === "trigger" ? badges.triggers[e.ref.id] : null;
+      const letters = e.ref.kind === "trap" ? (badges.traps[e.ref.id] ? [badges.traps[e.ref.id]] : null) : e.ref.kind === "plate" ? badges.plates[e.ref.id] : e.ref.kind === "trigger" ? badges.triggers[e.ref.id] : e.ref.kind === "hint" ? (badges.hints[e.ref.id] ? [badges.hints[e.ref.id]] : null) : null;
       if (letters) badge(e.rect, letters.join(" "));
     }
     if (sel) { const e = selectableOf(doc).find((el) => sameRef(el.ref, sel)); if (e) selectionBox(e.rect, isResizable(doc, sel)); }
@@ -178,7 +178,7 @@ export function createView(canvas, env = {}) {
     ctx.stroke();
   }
 
-  function drawElement(doc, e, px) {
+  function drawElement(doc, e, px, sel) {
     const r = e.rect;
     ctx.lineWidth = 1.5 * px;
     if (e.kind === "block") { ctx.fillStyle = COL.block; ctx.fillRect(r.x, r.y, r.w, r.h); ctx.strokeStyle = COL.blockLine; ctx.strokeRect(r.x, r.y, r.w, r.h); return; }
@@ -227,7 +227,7 @@ export function createView(canvas, env = {}) {
       if (p.minMass > 1) { ctx.fillStyle = "#070910"; ctx.fillRect(r.x + 2, r.y + 1, Math.max(1, r.w - 4), Math.max(1, r.h - 2)); }   // LOURD : barre creuse
       return;
     }
-    if (drawMore(doc, e, px)) return;
+    if (drawMore(doc, e, px, sel)) return;
     if (e.kind === "entry") {                                            // DÉPART : silhouette de robot (corps arrondi, deux yeux)
       ctx.strokeStyle = COL.entry; ctx.lineWidth = 2 * px;
       roundRect(r.x, r.y, r.w, r.h, 5); ctx.stroke();
@@ -258,7 +258,7 @@ export function createView(canvas, env = {}) {
   }
 
   /** ÉTAPES 4a à 4c : silhouettes des pièges, zones et nettoyeurs (toujours une forme, jamais la couleur seule). */
-  function drawMore(doc, e, px) {
+  function drawMore(doc, e, px, sel) {
     const r = e.rect, t = e.ref.kind === "trap" ? doc.traps.find((x) => x.id === e.ref.id) : null, p = (t && t.params) || {};
     const glyph = (txt, color, size = 14) => { ctx.fillStyle = color; ctx.font = `bold ${size}px system-ui, sans-serif`; ctx.textAlign = "center"; ctx.textBaseline = "middle"; ctx.fillText(txt, r.x + r.w / 2, r.y + r.h / 2); ctx.textBaseline = "alphabetic"; };
     if (e.kind === "crumble") {                                          // SOL FRIABLE : bloc fendu (zigzag)
@@ -290,6 +290,24 @@ export function createView(canvas, env = {}) {
       return true;
     }
     if (e.kind === "trigger") { ctx.strokeStyle = COL.trigger; ctx.setLineDash([2 * px, 4 * px]); ctx.strokeRect(r.x, r.y, r.w, r.h); ctx.setLineDash([]); glyph("⌖", COL.trigger, 16); return true; }
+    if (e.kind === "hint") {                                             // BULLE D'AIDE : zone en tirets longs (ou étiquette) + petite ICÔNE de bulle
+      const h = (doc.hints || []).find((x) => x.id === e.ref.id);
+      ctx.strokeStyle = COL.hint; ctx.lineWidth = 1.5 * px; ctx.setLineDash(h.zone ? [8 * px, 4 * px] : []); ctx.strokeRect(r.x, r.y, r.w, r.h); ctx.setLineDash([]);
+      // icône discrète (24 × 16 px d'écran, pointe vers le bas) : le texte ne cache plus le niveau
+      const iw = 24 * px, ih = 16 * px, ix = h.x - iw / 2, iy = h.y - ih - 6 * px;
+      ctx.fillStyle = "rgba(8,14,24,0.9)"; ctx.strokeStyle = COL.hint; ctx.lineWidth = 1.5 * px;
+      ctx.beginPath(); ctx.moveTo(ix, iy); ctx.lineTo(ix + iw, iy); ctx.lineTo(ix + iw, iy + ih); ctx.lineTo(h.x + 3 * px, iy + ih);
+      ctx.lineTo(h.x - 2 * px, iy + ih + 6 * px); ctx.lineTo(h.x - 2 * px, iy + ih); ctx.lineTo(ix, iy + ih); ctx.closePath(); ctx.fill(); ctx.stroke();
+      ctx.fillStyle = COL.hint; for (let k = -1; k <= 1; k++) ctx.fillRect(h.x + k * 6 * px - 1.5 * px, iy + ih / 2 - 1.5 * px, 3 * px, 3 * px);
+      // texte du niveau (non fiable) : seulement quand la bulle est SÉLECTIONNÉE, dessiné comme TEXTE seul par fillText, coupé à la largeur
+      if (sel && sel.kind === "hint" && sel.id === h.id) {
+        const tw = 220 * px, bx = h.x - tw / 2, by = iy - 24 * px;
+        ctx.fillStyle = "rgba(8,14,24,0.9)"; ctx.fillRect(bx, by, tw, 20 * px); ctx.strokeStyle = COL.hint; ctx.strokeRect(bx, by, tw, 20 * px);
+        ctx.fillStyle = COL.text; ctx.font = `${12 * px}px system-ui, sans-serif`; ctx.textAlign = "center"; ctx.textBaseline = "middle";
+        ctx.fillText(String(h.text || ""), h.x, by + 10 * px, tw - 8 * px); ctx.textBaseline = "alphabetic";
+      }
+      return true;
+    }
     if (e.kind === "purge") {                                            // PURGE : zone pointillée semée d'étincelles
       ctx.strokeStyle = COL.purge; ctx.setLineDash([1.5 * px, 3 * px]); ctx.strokeRect(r.x, r.y, r.w, r.h); ctx.setLineDash([]);
       glyph("✧ ✧", COL.purge, 13); return true;
@@ -346,7 +364,7 @@ export function createView(canvas, env = {}) {
     if (e.kind === "exit") return label("SORTIE", r.x + r.w / 2, r.y - 4 / cam.zoom, COL.exit, "center");
     if (e.kind === "other") return label(e.label + " · non modifiable", r.x, r.y - 3 / cam.zoom, COL.other, "left");
     if (w < 24 && e.kind !== "door") return;                           // trop petit à ce zoom : l'étiquette gênerait
-    const color = { spikes: COL.spikes, door: COL.door, plate: COL.plate, station: COL.station, squad: COL.squad, checkpoint: COL.checkpoint, crumble: COL.crumble, laser: COL.laser, gravityFlip: COL.flip, portal: COL.portal, inverter: COL.inverter, trigger: COL.trigger, purge: COL.purge, cleaner: COL.cleaner }[e.kind] || COL.text;
+    const color = { spikes: COL.spikes, door: COL.door, plate: COL.plate, station: COL.station, squad: COL.squad, checkpoint: COL.checkpoint, crumble: COL.crumble, laser: COL.laser, gravityFlip: COL.flip, portal: COL.portal, inverter: COL.inverter, trigger: COL.trigger, purge: COL.purge, hint: COL.hint, cleaner: COL.cleaner }[e.kind] || COL.text;
     label(e.label, r.x, r.y - 3 / cam.zoom, color, "left");
   }
 

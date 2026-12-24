@@ -58,7 +58,7 @@ export const NAME_MAX = 40;
 export const TAGS_MAX = 8;
 
 /** Nombre d'éléments au plus par famille à l'import (au-delà : refusé). La taille du texte est bornée par MAX_LEVEL_CHARS. */
-export const IMPORT_LIMITS = Object.freeze({ chars: MAX_LEVEL_CHARS, terrain: 300, traps: 120, plates: 60, cleaners: 20, checkpoints: 4 });
+export const IMPORT_LIMITS = Object.freeze({ chars: MAX_LEVEL_CHARS, terrain: 300, traps: 120, plates: 60, cleaners: 20, checkpoints: 4, hints: 10 });
 
 /**
  * Texte COMPACT d'un niveau (une ligne), celui qu'on copie depuis le téléphone. Aucun champ ajouté, retiré ni réordonné.
@@ -82,7 +82,7 @@ export function importLevel(text, opts = {}) {
   if (!r.ok) return r;
   const doc = r.doc, notes = [];
   if (r.dropped) notes.push("Clé « __proto__ » retirée (jamais un champ de niveau).");
-  for (const k of ["terrain", "traps", "plates", "cleaners", "checkpoints"]) {
+  for (const k of ["terrain", "traps", "plates", "cleaners", "checkpoints", "hints"]) {
     const max = IMPORT_LIMITS[k];
     if (doc[k] !== undefined && (!Array.isArray(doc[k]) || doc[k].length > max)) return { ok: false, error: `Niveau refusé : « ${k} » est invalide ou dépasse ${max} éléments.` };
   }

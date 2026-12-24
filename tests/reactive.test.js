@@ -318,7 +318,8 @@ test("checkpoint : le périmètre de sécurité du Warden suit le point d'appari
 test("loader : valide plaques, lasers pulsés et checkpoints", () => {
   const bad = (extra, re) => assert.throws(() => mk(extra), re);
   bad({ plates: [{ id: "P", rect: { x: 0, y: 0, w: 5, h: 5 }, trapIds: ["zz"] }] }, /introuvable/);
-  bad({ traps: [{ id: "g", type: "GRAVITY_FLIP" }], plates: [{ id: "P", rect: { x: 0, y: 0, w: 5, h: 5 }, trapIds: ["g"] }] }, /ne peut pas être commandé/);
+  // un bouton peut commander l'inverseur de gravité global depuis le 22/12/2026 (tests/loops-tether-flip.test.js) ; pas un bloc friable
+  bad({ traps: [{ id: "g", type: "CRUMBLE", rect: { x: 0, y: 0, w: 5, h: 5 } }], plates: [{ id: "P", rect: { x: 0, y: 0, w: 5, h: 5 }, trapIds: ["g"] }] }, /ne peut pas être commandé/);
   bad({ traps: [{ id: "L", type: "LASER", rect: { x: 0, y: 0, w: 5, h: 50 }, params: { emitter: "NORD" } }] }, /emitter inconnu/);
   bad({ traps: [{ id: "L", type: "LASER", rect: { x: 0, y: 0, w: 5, h: 50 }, params: { pulse: { period: 50, on: 60 } } }] }, /pulse invalide/);
   bad({ checkpoints: [{ id: "c", rect: { x: 300, y: 100, w: 20, h: 500 }, spawn: { x: 700, y: 640 } }],

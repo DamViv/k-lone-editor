@@ -26,8 +26,8 @@ test.after(() => fs.rmSync(TMP, { recursive: true, force: true }));
  */
 async function mutant(name, file, from, to) {
   const root = path.join(TMP, name, "src");
-  fs.cpSync(path.join(SRC, "core"), path.join(root, "core"), { recursive: true, filter: (p) => !/\.mutant-/.test(p) })   // (copies mutantes posées un instant par d'autres tests en parallèle);
-  fs.cpSync(path.join(SRC, "editor", "core"), path.join(root, "editor", "core"), { recursive: true, filter: (p) => !/\.mutant-/.test(p) })   // (copies mutantes posées un instant par d'autres tests en parallèle);
+  fs.cpSync(path.join(SRC, "core"), path.join(root, "core"), { recursive: true, filter: (p) => !/\.mutant-/.test(p) });   // (copies mutantes posées un instant par d'autres tests en parallèle)
+  fs.cpSync(path.join(SRC, "editor", "core"), path.join(root, "editor", "core"), { recursive: true, filter: (p) => !/\.mutant-/.test(p) });   // (copies mutantes posées un instant par d'autres tests en parallèle)
   const f = path.join(root, "editor", "core", file), src = fs.readFileSync(f, "utf8").replace(/\r\n/g, "\n");
   assert.equal(src.split(from).length, 2, `défaut « ${name} » : motif absent ou multiple dans ${file}`);
   fs.writeFileSync(f, src.replace(from, to));
@@ -141,7 +141,7 @@ test("badges : la MÊME lettre sur le bouton et le piège liés ; A, B… dans l
   assert.deepEqual(E.linkBadges(gone).traps, { [d2]: "A" }, "porte supprimée : ses liens aussi, lettres recalculées");
   assert.deepEqual(gone.plates.find((p) => p.id === p2).links, [{ id: d2, mode: "HOLD" }]);
   assert.deepEqual(["A", "Z", "A2", "Z2", "A3"], [0, 25, 26, 51, 52].map(E.badgeLetter));
-  const m = await mutant("badges", "edit.js", "const ls = linksOf(p).map((l) => traps[l.id]).filter(Boolean);", "const ls = linksOf(p).map((l, j) => badgeLetter(j));");
+  const m = await mutant("badges", "edit.js", "const ls = linksOf(p).map((l) => traps[l.id]).filter(Boolean).concat(", "const ls = linksOf(p).map((l, j) => badgeLetter(j)).concat(");
   const mb = m.E.linkBadges(twoDoors(m).d);
   assert.notDeepEqual(mb.plates[twoDoors(m).p1], ["B"], "des badges incohérents seraient vus");
 });

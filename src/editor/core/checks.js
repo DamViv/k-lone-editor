@@ -57,7 +57,8 @@ export function designChecks(doc, opts = {}) {
   const trapIds = new Set(list(doc, "traps").map((t) => t && t.id));
   for (const p of list(doc, "plates")) {
     const ids = linksOf(p);
-    if (!ids.length) say("orphan-plate", `Bouton « ${p.id} » : il ne commande rien (outil LIEN).`, { kind: "plate", id: p.id }, p.rect);
+    if (!ids.length && list(doc, "hints").some((h) => h && h.when === "button" && h.button === p.id)) continue;   // il fait apparaître une bulle d'aide
+    if (!ids.length) say("orphan-plate", `Bouton « ${p.id} » : il ne commande rien (outil Relier).`, { kind: "plate", id: p.id }, p.rect);
     else for (const id of ids) if (!trapIds.has(id)) say("orphan-link", `Bouton « ${p.id} » : lien vers « ${id} », qui n'existe plus.`, { kind: "plate", id: p.id }, p.rect);
   }
 

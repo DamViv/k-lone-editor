@@ -50,15 +50,15 @@ class FakeEl extends EventTarget {
 }
 const textOf = (n) => [n.textContent || "", ...(n.children || []).map(textOf)].join(" ");
 
-function makeApp({ storage = fakeStore(), startInMenu = true, clipboard = undefined, order = ORDER, w = 915, h = 412 } = {}) {
+function makeApp({ storage = fakeStore(), startInMenu = true, clipboard = undefined, order = ORDER, w = 915, h = 412, levels = {} } = {}) {
   const canvas = new FakeEl("canvas"); canvas.ctx = mockCtx();
   const els = { game: canvas, controls: new FakeEl("div") };
   const body = new FakeEl("body");
-  const doc = Object.assign(new EventTarget(), { hidden: false, getElementById: (id) => els[id], createElement: (t) => { const e = new FakeEl(t); if (t === "canvas") e.ctx = mockCtx(); return e; }, body });
+  const doc = Object.assign(new EventTarget(), { hidden: false, getElementById: (id) => els[id], createElement: (t) => { const e = new FakeEl(t); if (t === "canvas") e.ctx = mockCtx(); return e; }, createTextNode: (t) => ({ textContent: t, children: [] }), body });
   globalThis.document = doc;                                             // src/editor/props.js crée ses éléments par `document`
   let raf = null, now = 0;
   const win = Object.assign(new EventTarget(), { innerWidth: w, innerHeight: h, devicePixelRatio: 2.75, document: doc, location: { search: "" }, navigator: clipboard ? { clipboard } : { maxTouchPoints: 0 }, matchMedia: () => ({ matches: false }), getComputedStyle: () => ({ paddingTop: "0px", paddingRight: "0px", paddingBottom: "0px", paddingLeft: "0px" }), requestAnimationFrame: (cb) => { raf = cb; return 1; }, cancelAnimationFrame() {}, performance: { now: () => now } });
-  const json = {}; for (const id of order) json[id] = raw(id);
+  const json = {}; for (const id of order) json[id] = levels[id] || raw(id);   // `levels` : niveaux construits en mémoire
   const app = createApp({ window: win, document: doc }, json, { order, storage, startInMenu });
   app.start();
   const client = (sx, sy) => { const L = app.getLayout(); return { x: L.left + sx * L.scale, y: L.top + sy * L.scale }; };
@@ -98,7 +98,7 @@ test("Nouveau niveau : l'éditeur couvre l'écran ; barre (Menu, Annuler, Rétab
   const z = a.S().view.cam.zoom, st = a.S().layout.stage;                // cadré sur la zone RÉELLE (pas sur une taille périmée)
   assert.ok(Math.abs(z - Math.min((st.w - 80) / 1280, (st.h - 80) / 720)) < 1e-6, "zoom de cadrage " + z);
   const t = a.uiText();
-  for (const s of ["Menu", "Annuler", "Rétablir", "Tester", "Niveau", "Décor", "Mécanismes", "Dangers", "Monstres", "Robots et", "stations", "Spécial", "Sélection"]) assert.ok(t.includes(s), s);
+  for (const s of ["Menu", "Annuler", "Rétablir", "Tester", "Niveau", "Décor", "Mécanismes", "Dangers", "Monstres", "Robots et", "stations", "Spécial", "Aucun outil"]) assert.ok(t.includes(s), s);
   assert.equal(a.button("undo").disabled, true);
 });
 
@@ -113,7 +113,7 @@ test("catégorie → fenêtre d'outils en toutes lettres ; l'outil choisi RESTE 
   a.edDrag(400, 300, 480, 340); a.edDrag(600, 300, 680, 340);
   assert.equal(blocks(a), n + 2, "deux blocs");
   assert.equal(a.S().tool, "block", "l'outil reste");
-  assert.match(a.uiText(), /Sélectionner \/ Déplacer/, "le retour à la sélection est nommé");
+  assert.match(a.uiText(), /touchez ici pour le terminer/, "l'outil en cours est nommé et se termine là");
   a.press("tool"); assert.equal(a.S().tool, "select");
   // après la pose : toucher le bloc le sélectionne (barre d'actions), le glisser le déplace
   const i = blocks(a) - 1, r0 = { ...a.S().doc.terrain[i] };
@@ -136,6 +136,38 @@ test("outils grisés avec leur raison (mêmes règles que le PC) : la Station su
 });
 
 // ===================== UNE PORTE ET UN BOUTON LIÉS =====================
+test("SÉLECTION AUTOMATIQUE (22/12/2026) : outil de pose actif, toucher un objet le sélectionne (rien de créé), le glisser le déplace ; espace vide : on pose ; 2e appui sur l'outil : il se termine", () => {
+  const a = makeApp(); a.newLevel();
+  a.choose("decor", "block"); a.edDrag(400, 300, 480, 340);
+  const n = blocks(a), i = n - 1, r0 = { ...a.S().doc.terrain[i] };
+  assert.equal(a.S().tool, "block");
+  a.edTap(r0.x + r0.w / 2, r0.y + r0.h / 2);
+  assert.equal(blocks(a), n, "aucun bloc créé");
+  assert.deepEqual(a.S().selection, { kind: "terrain", i });
+  assert.ok(a.S().describe().actions, "barre Propriétés / Copier / Suppr. même avec un outil actif");
+  a.edDrag(r0.x + r0.w / 2, r0.y + r0.h / 2, r0.x + r0.w / 2 + 64, r0.y + r0.h / 2);
+  assert.equal(a.S().doc.terrain[i].x, r0.x + 64, "déplacé, pas tracé");
+  assert.equal(blocks(a), n);
+  a.edDrag(700, 300, 780, 340);
+  assert.equal(blocks(a), n + 1, "espace vide : l'outil pose");
+  a.choose("mechanisms", "plate");
+  const fl = a.S().doc.terrain.findIndex((t) => t.y >= 600);                  // le sol
+  a.edTap(600, a.S().doc.terrain[fl].y - 4);
+  assert.equal(a.S().doc.plates.length, 1, "toucher juste au-dessus du sol pose le bouton (pas de marge avec un outil)");
+  a.press("cat:mechanisms"); a.press("tool:plate");
+  assert.equal(a.S().tool, "select", "2e appui sur l'outil actif : terminé");
+  assert.match(a.uiText(), /Aucun outil/);
+});
+
+test("téléphone : Mécanismes → Détecteur, un tracé pose un détecteur", () => {
+  const a = makeApp(); a.newLevel();
+  a.press("cat:mechanisms");
+  assert.match(a.uiText(), /Détecteur/);
+  a.press("tool:detector"); a.edDrag(500, 300, 506, 420);
+  const p = (a.S().doc.plates || []).find((x) => x.kind === "DETECTOR");
+  assert.ok(p, "détecteur posé");
+});
+
 test("porte + bouton reliés au doigt (outil Lien), puis le test les utilise", () => {
   const a = makeApp(); a.newLevel();
   a.choose("mechanisms", "door"); a.edTap(700, 500);
@@ -328,4 +360,23 @@ test("640 × 360 : l'éditeur s'ouvre et tous ses boutons font au moins 48 dp et
     assert.ok(b.rect.w >= 48 && b.rect.h >= 48, b.id);
     assert.ok(b.rect.x >= 0 && b.rect.y >= 0 && b.rect.x + b.rect.w <= 640 && b.rect.y + b.rect.h <= 360, b.id + " " + JSON.stringify(b.rect));
   }
+});
+
+// ---------------------------------------------------------------- BULLES D'AIDE dans le JEU (24/12/2026) : le vrai chemin image par image
+test("bulles d'aide : dans le jeu, grand panneau ouvert quand le robot est dans sa zone ; jeu en PAUSE jusqu'à OK ; fermée, elle ne revient pas", () => {
+  const lv = { id: "bulle-essai", width: 1280, seed: 1, maxCarcasses: 3, entry: { x: 100, y: 600 }, exit: { x: 1200, y: 560, w: 40, h: 80 },
+    terrain: [{ x: 0, y: 640, w: 1280, h: 80 }], traps: [], triggers: [], plates: [], checkpoints: [], purgeZones: [], cleaners: [], gravityEvents: [],
+    hints: [{ id: "a", x: 120, y: 560, text: "Avance avec {droite}", zone: { x: 40, y: 500, w: 200, h: 140 } }] };
+  const a = makeApp({ order: ["bulle-essai"], levels: { "bulle-essai": lv }, startInMenu: false });
+  a.frames(5);
+  assert.equal(a.app.hints.current() && a.app.hints.current().id, "a", "au départ, le robot est dans la zone : la bulle est ouverte");
+  assert.ok(/Avance avec/.test(textOf(a.app.hints.el)), "son texte est affiché");
+  const t0 = a.app.getState().tick;
+  a.frames(30);
+  assert.equal(a.app.getState().tick, t0, "jeu en pause tant qu'elle est ouverte");
+  a.app.hints.el.find("hint-ok").dispatchEvent(Object.assign(new Event("pointerdown"), { pointerId: 3 }));
+  a.frames(30);
+  assert.ok(!a.app.hints.isOpen() && a.app.getState().tick > t0, "OK : fermée, le jeu reprend");
+  a.frames(30);
+  assert.ok(!a.app.hints.isOpen(), "robot encore dans la zone : elle ne revient pas");
 });

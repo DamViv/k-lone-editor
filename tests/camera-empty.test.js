@@ -22,7 +22,7 @@ async function load(src = SRC) {
 /** Copie de src/core + src/render avec des défauts [fichier de src/render, texte actuel, texte du défaut]. */
 async function mutant(name, patches) {
   const root = path.join(TMP, name);
-  for (const d of ["core", "render"]) fs.cpSync(path.join(SRC, d), path.join(root, d), { recursive: true, filter: (p) => !/\.mutant-/.test(p) })   // (copies mutantes posées un instant par d'autres tests en parallèle);
+  for (const d of ["core", "render"]) fs.cpSync(path.join(SRC, d), path.join(root, d), { recursive: true, filter: (p) => !/\.mutant-/.test(p) });   // (copies mutantes posées un instant par d'autres tests en parallèle)
   for (const [file, from, to] of patches) {
     const f = path.join(root, "render", file), s = fs.readFileSync(f, "utf8").replace(/\r\n/g, "\n");
     assert.equal(s.split(from).length, 2, `défaut « ${name} » : motif absent ou multiple dans ${file}`);

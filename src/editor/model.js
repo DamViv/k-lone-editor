@@ -34,7 +34,7 @@ export const UNDO_LIMIT = 100;
 
 export const snap = (v, g = GRID) => Math.round(v / g) * g + 0;          // "+ 0" : évite un -0 gênant
 const clone = (o) => JSON.parse(JSON.stringify(o));
-const POWERABLE = ["DOOR", "LASER", "SPIKES", "PORTAL", "INVERTER"];
+const POWERABLE = ["DOOR", "LASER", "SPIKES", "PORTAL", "INVERTER", "GRAVITY_FLIP"];   // = PLATE_TARGETS du chargeur
 const EMITTERS = ["TOP", "BOTTOM", "LEFT", "RIGHT"];
 const RECT_KINDS = ["terrain", "trap", "exit", "plate"];
 /** Noms courts des 4 modes de lien (étiquettes sur les liens) et leur explication (message au toucher). */

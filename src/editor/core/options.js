@@ -11,7 +11,7 @@ import { MIN_WIDTH } from "./doc.js";
 
 /** Familles de la palette (§7.11), dans l'ordre d'affichage. */
 export const FAMILIES = Object.freeze({
-  decor: "Décor et monde", mechanisms: "Mécanismes", dangers: "Dangers", monsters: "Monstres",
+  decor: "Décor et monde", mechanisms: "Mécanismes", dangers: "Dangers/Monstres", monsters: "Monstres (réglages, outils rangés dans Dangers/Monstres)",
   robots: "Robots et stations", special: "Spéciaux", info: "Informations du niveau",
 });
 
@@ -81,7 +81,7 @@ export const OPTIONS = Object.freeze([
   row("laser.warnTicks", "dangers", "traps[LASER].params.warnTicks", "Annonce du laser", anyNum("ticks"), 20, "4c"),
   row("laser.durationTicks", "dangers", "traps[LASER].params.durationTicks", "Durée du laser", anyNum("ticks (0 = reste allumé)"), 0, "4c"),
   row("laser.pulse", "dangers", "traps[LASER].params.pulse {period,on,offset,warnTicks}", "Laser pulsé", shape("0 < on < period"), "absent", "4c", ["laser-pulse"]),
-  row("gravityFlip", "dangers", "traps[GRAVITY_FLIP]", "Inversion de gravité au toucher", shape("rectangle facultatif"), "—", "4c"),
+  row("gravityFlip", "dangers", "traps[GRAVITY_FLIP]", "Inverseur de gravité global", shape("rectangle facultatif"), "—", "4c"),
   row("door.orient", "mechanisms", "traps[DOOR].params.orient", "Porte ou trappe", oneOf(["V", "H"], "V (porte) / H (trappe)"), "selon la forme", "1b"),
   row("door.side", "mechanisms", "traps[DOOR].params.side", "Côté du caisson d'une trappe", oneOf(["LEFT", "RIGHT"]), "LEFT", "1b"),
   row("door.closeFrom", "mechanisms", "traps[DOOR].params.closeFrom", "Le panneau part du plafond ou du sol", oneOf(["TOP", "BOTTOM"]), "TOP", "1b", ["door-closeFrom-trapdoor"]),
@@ -89,8 +89,8 @@ export const OPTIONS = Object.freeze([
   row("portal.pair", "mechanisms", "traps[PORTAL].params.pair", "Portail partenaire", shape("identifiant d'un autre portail"), "—", "4b", ["portal-pair"]),
   row("portal.oneWay", "mechanisms", "traps[PORTAL].params.oneWay", "Portail à sens unique", bool(), false, "4b"),
   row("portal.facing", "mechanisms", "traps[PORTAL].params.facing", "Portail au sol ou au plafond", oneOf(["UP", "DOWN"]), "UP", "4b"),
-  row("inverter.dir", "mechanisms", "traps[INVERTER].params.dir", "Sens de l'inverseur", oneOf(["UP", "DOWN"]), "UP", "4b", ["inverter-surface", "inverter-rests"]),
-  row("inverter.scope", "mechanisms", "traps[INVERTER].params.scope", "Portée de l'inverseur (TOTAL : tout le niveau ; LOCAL : le robot et ce qu'il porte)", oneOf(["TOTAL", "LOCAL"]), "TOTAL", "4b", ["inverter-local-robots", "inverter-local-tether", "inverter-local-loops"]),
+  row("inverter.dir", "mechanisms", "traps[INVERTER].params.dir", "Sens du portail antigravité", oneOf(["UP", "DOWN"]), "UP", "4b", ["inverter-surface", "inverter-rests"]),
+  row("inverter.scope", "mechanisms", "traps[INVERTER].params.scope", "Portée du portail antigravité (TOTAL : tout le niveau ; LOCAL : le robot et ce qu'il porte)", oneOf(["TOTAL", "LOCAL"]), "TOTAL", "4b", ["inverter-local-robots", "inverter-local-tether", "inverter-local-loops"]),
   row("power.startOn", "mechanisms", "traps[commandable].params.startOn", "État au départ", bool(), "selon le type", "1b"),
   row("power.threshold", "mechanisms", "traps[commandable].params.threshold", "Boutons maintenus nécessaires", { kind: "intOrAll", text: "entier de 1 à 8 ou ALL", ok: (v) => v === "ALL" || (Number.isInteger(v) && v >= 1 && v <= 8) }, 1, "4b"),
   row("power.tempo", "mechanisms", "traps[commandable].params.tempo", "Bascule automatique", posNum(60, " s"), "absent", "4b"),
@@ -107,8 +107,10 @@ export const OPTIONS = Object.freeze([
   row("plate.requiresMode", "mechanisms", "plates[].requires.mode", "Prérequis une fois ou maintenus", oneOf(["ONCE", "HELD"]), "ONCE", "4b"),
   row("plate.facing", "mechanisms", "plates[].facing", "Bouton au sol ou au plafond", oneOf(["UP", "DOWN"]), "UP", "1b"),
   row("plate.hidden", "mechanisms", "plates[].hidden", "Bouton caché", bool(), false, "4b"),
+  row("plate.secret", "mechanisms", "plates[].secret", "Détecteur invisible pour toujours", bool(), false, "4b"),
   row("plate.ghost", "mechanisms", "plates[].ghost", "Bouton traversable", bool(), false, "4b"),
   row("trigger", "mechanisms", "triggers[{id,rect,trapIds}]", "Déclencheur", shape("au moins un piège relié"), "[]", "4b"),
+  row("hint", "special", "hints[{id,x,y,zone?,text,when?,button?,until?}]", "Bulle d'aide (affichage seulement)", shape("10 au plus ; texte de 80 caractères au plus"), "absent", "4e", ["hint-max"]),
   row("purgeZone", "mechanisms", "purgeZones[{id,rect,dissolveDelayTicks}]", "Zone de purge", shape("rectangle"), "[]", "4b"),
   row("purgeZone.dissolveDelayTicks", "mechanisms", "purgeZones[].dissolveDelayTicks", "Délai de dissolution", anyNum("ticks"), 48, "4b"),
 
@@ -142,13 +144,13 @@ export const OPTIONS = Object.freeze([
   row("budget", "robots", "budget {total, per?}", "Réserve d'impressions", shape("obligatoire avec stations"), "—", "4d", ["budget-needs-stations"]),
   row("budget.total", "robots", "budget.total", "Réserve totale", int(0, 99), "obligatoire", "4d", ["budget-start"]),
   row("budget.per", "robots", "budget.per {CORPS: n}", "Corps plafonné (plafond : entier ≥ 0)", oneOf(CHASSIS_IDS), "absent", "4d", ["budget-per-printed"]),
-  row("loops", "special", "loops {maxTicks}", "Boucles REC / REPLAY", shape("plusieurs robots, sans portail"), "absentes", "4e", ["loops-needs-robots", "loops-portals", "loops-tether", "loops-mixed"]),
+  row("loops", "special", "loops {maxTicks}", "Boucles temporelles REC / REPLAY", shape("sans portail ; un seul robot : REC refusé"), "absentes", "4e", ["loops-portals", "loops-mixed"]),
   row("loops.maxTicks", "special", "loops.maxTicks", "Durée d'un enregistrement", int(LOOP_MIN_TICKS, LOOP_TICKS_MAX, " ticks"), LOOP_TICKS_DEFAULT, "4e"),
-  row("portal", "mechanisms", "traps[PORTAL]", "Portail", shape("par paire"), "—", "4b", ["portal-loops", "portal-tether"]),
-  row("inverter", "mechanisms", "traps[INVERTER]", "Inverseur de gravité", shape("posé sur une surface, surface en face"), "—", "4b"),
-  row("tether", "special", "tether {length}", "Fil (longueur par défaut des stations)", shape("stations, sans boucles ni portails"), "absent", "4e", ["tether-needs-stations", "tether-loops", "tether-portals", "tether-gravityEvents", "tether-all-free", "tether-mixed"]),
+  row("portal", "mechanisms", "traps[PORTAL]", "Portail", shape("par paire"), "—", "4b", ["portal-loops"]),
+  row("inverter", "mechanisms", "traps[INVERTER]", "Portail antigravité", shape("posé sur une surface, surface en face"), "—", "4b"),
+  row("tether", "special", "tether {length}", "Fil (longueur par défaut des stations)", shape("stations"), "absent", "4e", ["tether-needs-stations", "tether-gravityEvents", "tether-all-free", "tether-mixed"]),
   row("tether.length", "special", "tether.length", "Longueur du fil", int(TETHER_MIN_PX, TETHER_MAX_PX, " px"), "obligatoire", "4e"),
-  row("station.tether", "special", "stations[].tether", "Fil d'une station (null : pas de fil)", int(TETHER_MIN_PX, TETHER_MAX_PX, " px"), "celui du niveau (absent : pas de fil)", "4e", ["station-tether-loops", "station-tether-portals", "station-tether-gravityEvents", "station-tether-last", "station-tether-mixed"]),
+  row("station.tether", "special", "stations[].tether", "Fil d'une station (null : pas de fil)", int(TETHER_MIN_PX, TETHER_MAX_PX, " px"), "celui du niveau (absent : pas de fil)", "4e", ["station-tether-gravityEvents", "station-tether-last", "station-tether-mixed"]),
 ]);
 
 const BY_KEY = new Map(OPTIONS.map((o) => [o.key, o]));
@@ -165,26 +167,30 @@ export const optionOf = (key) => BY_KEY.get(key);
 export const TOOLS = Object.freeze([
   { id: "select", family: null, icon: "↖", label: "Sélection", step: "1b" },
   { id: "block", family: "decor", icon: "■", label: "Bloc", step: "1b", option: "terrain" },
-  { id: "crumble", family: "decor", icon: "▤", label: "Sol qui s'effondre", step: "4a", option: "crumble.delayTicks" },
+  { id: "crumble", family: "dangers", icon: "▤", label: "Sol qui s'effondre", step: "4a", option: "crumble.delayTicks" },
   { id: "view", family: "decor", icon: "▭", label: "Vue fixe", step: "4a", option: "view" },
   { id: "door", family: "mechanisms", icon: "▥", label: "Porte / trappe", step: "1b", option: "door.orient" },
   { id: "plate", family: "mechanisms", icon: "▁", label: "Bouton", step: "1b", option: "plate.kind" },
-  { id: "link", family: "mechanisms", icon: "⇄", label: "Lien bouton → piège", step: "1b", option: "plate.link" },
+  { id: "detector", family: "mechanisms", icon: "┆", label: "Détecteur", step: "4b", option: "plate.kind" },
+  { id: "link", family: "mechanisms", icon: "⇄", label: "Relier (commande → objet)", step: "1b", option: "plate.link" },
   { id: "portal", family: "mechanisms", icon: "◎", label: "Portails", step: "4b", option: "portal" },
-  { id: "inverter", family: "mechanisms", icon: "⇅", label: "Inverseur", step: "4b", option: "inverter" },
-  { id: "trigger", family: "mechanisms", icon: "⌖", label: "Déclencheur", step: "4b", option: "trigger" },
+  { id: "inverter", family: "mechanisms", icon: "⇅", label: "Portail antigravité", step: "4b", option: "inverter" },
+  // (outil « Déclencheur » retiré le 22/12/2026, décision de l'utilisateur : le DÉTECTEUR, visible ou invisible, le remplace.
+  //  Les déclencheurs des anciens niveaux restent lus par le jeu, et sélectionnables / supprimables dans l'éditeur.)
   { id: "purge", family: "mechanisms", icon: "✧", label: "Zone de purge", step: "4b", option: "purgeZone" },
   { id: "spikes", family: "dangers", icon: "▲", label: "Pointes", step: "1b", option: "spikes.facing" },
   { id: "laser", family: "dangers", icon: "┃", label: "Laser", step: "4c", option: "laser.emitter" },
-  { id: "gravityFlip", family: "dangers", icon: "↕", label: "Inversion au toucher", step: "4c", option: "gravityFlip" },
-  { id: "janitor", family: "monsters", icon: "◉", label: "Nettoyeur JANITOR", step: "4c", option: "cleaner.behavior" },
-  { id: "warden", family: "monsters", icon: "◈", label: "Gardien WARDEN", step: "4c", option: "cleaner.behavior" },
+  { id: "gravityFlip", family: "dangers", icon: "↕", label: "Inverseur de gravité global", step: "4c", option: "gravityFlip" },
+  { id: "janitor", family: "dangers", icon: "◉", label: "Nettoyeur JANITOR", step: "4c", option: "cleaner.behavior" },
+  { id: "warden", family: "dangers", icon: "◈", label: "Gardien WARDEN", step: "4c", option: "cleaner.behavior" },
   { id: "entry", family: "robots", icon: "☺", label: "Départ", step: "1b", option: "entry" },
   { id: "exit", family: "robots", icon: "⇲", label: "Sortie", step: "1b", option: "exit" },
   { id: "checkpoint", family: "robots", icon: "⚑", label: "Point de contrôle", step: "4d", option: "checkpoint" },
   { id: "station", family: "robots", icon: "⌂", label: "Station", step: "4d", option: "station" },
   { id: "squad", family: "robots", icon: "☻", label: "Robot en veille", step: "4d", option: "squad" },
   { id: "team", family: "robots", icon: "⁂", label: "Équipe finie", step: "4d", option: "team" },
-  { id: "loops", family: "special", icon: "∞", label: "Boucles", step: "4e", option: "loops" },
-  { id: "tether", family: "special", icon: "⌇", label: "Fil", step: "4e", option: "tether" },
+  { id: "loops", family: "special", icon: "∞", label: "Permettre boucles temporelles", step: "4e", option: "loops" },
+  { id: "hint", family: "special", icon: "❝", label: "Bulle d'aide", step: "4e", option: "hint" },
+  // (outil « Fil » retiré le 22/12/2026, décision de l'utilisateur : chaque STATION règle son fil dans ses propriétés ; le fil
+  //  du niveau, longueur par défaut des anciens niveaux, reste lu et se retire dans les réglages du niveau.)
 ]);

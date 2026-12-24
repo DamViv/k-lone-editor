@@ -35,7 +35,7 @@ function recorded(moves, squad = [{ chassis: "RUNNER", x: 100, y: 600 }], extra)
   return { level, state, ev };
 }
 
-test("chargement : loops.maxTicks 180 par défaut, réglable de 30 à 600, exige plusieurs robots", () => {
+test("chargement : loops.maxTicks 180 par défaut, réglable de 30 à 600 ; un SEUL robot permis (22/12/2026)", () => {
   const base = { id: "l", width: 640, entry: { x: 100, y: 600 }, exit: { x: 500, y: 560, w: 40, h: 80 }, terrain: [{ x: 0, y: 640, w: 640, h: 80 }] };
   const sq = [{ chassis: "RUNNER", x: 200, y: 600 }];
   assert.equal(LOOP_TICKS_DEFAULT, 180);
@@ -43,7 +43,7 @@ test("chargement : loops.maxTicks 180 par défaut, réglable de 30 à 600, exige
   assert.deepEqual(buildLevel({ ...base, squad: sq, loops: { maxTicks: 600 } }).loops, { maxTicks: 600 });
   assert.throws(() => buildLevel({ ...base, squad: sq, loops: { maxTicks: 601 } }), /600/);
   assert.throws(() => buildLevel({ ...base, squad: sq, loops: { maxTicks: 29 } }), /30/);
-  assert.throws(() => buildLevel({ ...base, loops: {} }), /plusieurs robots/);
+  assert.deepEqual(buildLevel({ ...base, loops: {} }).loops, { maxTicks: 180 }, "un seul robot : accepté");
   assert.equal(buildLevel({ ...base, squad: sq }).loops, undefined, "sans loops : aucun champ");
 });
 
@@ -251,4 +251,17 @@ test("déterminisme : même partie, même état ; un clone en pleine boucle cont
   const c = cloneState(a.s);
   play(a.l, a.s, rep(77, 0)); play(a.l, c, rep(77, 0));
   assert.equal(hashState(c), hashState(a.s));
+});
+
+test("UN SEUL robot avec boucles (22/12/2026) : REC est refusé (recDenied), rien ne casse, le robot reste jouable ; même partie, même état", () => {
+  const solo = () => buildLevel({ id: "solo", width: 640, seed: 1, loops: {}, entry: { x: 100, y: 600 }, exit: { x: 580, y: 100, w: 40, h: 80 },
+    terrain: [{ x: 0, y: 0, w: 20, h: 720 }, { x: 620, y: 0, w: 20, h: 720 }, { x: 20, y: 640, w: 600, h: 80 }] });
+  const seq = [REC, 0, ...rep(40, RIGHT), REC, REC | RIGHT, ...rep(20, RIGHT)];
+  const lv = solo(), s = createGame(lv, []), ev = play(lv, s, seq);
+  assert.ok(ev.filter((e) => e.type === "recDenied").length >= 2, "chaque REC est refusé");
+  assert.equal(ev.some((e) => e.type === "recStarted" || e.type === "loopStarted"), false);
+  assert.equal(s.rec, undefined);
+  assert.ok(s.robot.x > 100 * 16 + 40 * 16, "le robot a avancé (toujours jouable)");
+  const lv2 = solo(), s2 = createGame(lv2, []); play(lv2, s2, seq);
+  assert.equal(hashState(s2), hashState(s), "déterministe");
 });

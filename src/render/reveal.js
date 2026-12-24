@@ -42,7 +42,7 @@ export function createReveal() {
       };
       level.terrain.forEach((r, i) => check("r" + i, r.hidden, r));
       (level.traps || []).forEach((t, i) => check("t" + i, t.hidden, t.rect));
-      (level.plates || []).forEach((p, i) => check("p" + i, p.hidden, p.rect));
+      (level.plates || []).forEach((p, i) => check("p" + i, p.hidden && !p.secret, p.rect));   // `secret` : jamais révélé
       return found;
     },
   };

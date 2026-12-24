@@ -66,3 +66,74 @@ test("zone de dessin : chaque élément, liens et badges se dessinent sans erreu
   v.frame({ x: 100, y: 100, w: 200, h: 100 });
   assert.ok(v.cam.zoom > 0);
 });
+
+test("panneau : sol friable = délai seulement (ni caché ni traversable), Supprimer présent ; corps de départ sans « le premier proposé » ; défaut réintroduit vu", async () => {
+  const { srcMutant } = await import("./helpers/src-mutant.js");
+  const crumblePanel = (P, doc) => { const root = fakeEl("aside"); P.createProps(root, { act: () => {} }).render({ doc, selection: { kind: "trap", id: "friable1" }, status: { state: "non validé", errors: [] }, hint: "", prefs: { density: 1280 } }); return text(root); };
+  const alone = { ...clean(all()), triggers: [] };                       // sol friable que rien ne commande
+  const t = crumblePanel({ createProps }, alone);
+  assert.match(t, /Délai avant effondrement/); assert.match(t, /s'y pose/); assert.match(t, /Supprimer/);
+  assert.doesNotMatch(t, /Piège caché|Piège traversable|Commandé par/);
+  assert.match(crumblePanel({ createProps }, clean(all())), /Commandé par/, "relié à un déclencheur : la liste reste");
+  assert.match(crumblePanel({ createProps }, { ...alone, traps: alone.traps.map((x) => (x.id === "friable1" ? { ...x, ghost: true } : x)) }), /Piège traversable/, "ancien niveau : on peut encore retirer le réglage");
+  const mut = await srcMutant("src/editor/props.js", [["    } else hiddenGhost(doc, sel, t, \"trap\", ctx);", "    } hiddenGhost(doc, sel, t, \"trap\", ctx);"]]);
+  assert.match(crumblePanel(mut, alone), /Piège caché/, "le défaut (réglages remis) est vu");
+  const single = { ...clean(portals()), roster: ["SHIELD", "RUNNER"] }, root = fakeEl("aside");
+  createProps(root, { act: () => {} }).render({ doc: single, selection: { kind: "entry" }, status: { state: "non validé", errors: [] }, hint: "", prefs: { density: 1280 } });
+  assert.match(text(root), /Corps de départ/); assert.doesNotMatch(text(root), /premier proposé/);
+});
+
+test("panneau : détecteur = choix visible / invisible (ni « traversable » ni « caché » en double) ; plus d'outil Déclencheur ; activation « par un déclencheur » seulement si déjà posée", async () => {
+  const { TOOLS } = await import("../src/editor/core/options.js");
+  assert.equal(TOOLS.some((t) => t.id === "trigger"), false, "outil Déclencheur retiré");
+  const doc = clean(all()), root = fakeEl("aside"), acts = [];
+  const P = createProps(root, { act: (...a) => acts.push(a) });
+  P.render({ doc, selection: { kind: "plate", id: "b3" }, status: { state: "non validé", errors: [] }, hint: "", prefs: { density: 1280 } });
+  const t = text(root);
+  assert.match(t, /Détecteur/); assert.match(t, /invisible \(apparaît quand on le touche\)/);
+  assert.doesNotMatch(t, /Bouton caché|Bouton traversable/);
+  P.render({ doc, selection: { kind: "cleaner", id: "nettoyeur1" }, status: { state: "non validé", errors: [] }, hint: "", prefs: { density: 1280 } });
+  assert.doesNotMatch(text(root), /par un déclencheur/);
+  const old = { ...doc, cleaners: doc.cleaners.map((c) => (c.id === "nettoyeur1" ? { ...c, activation: { type: "TRIGGER", triggerId: "declencheur1" } } : c)) };
+  P.render({ doc: old, selection: { kind: "cleaner", id: "nettoyeur1" }, status: { state: "non validé", errors: [] }, hint: "", prefs: { density: 1280 } });
+  assert.match(text(root), /par un déclencheur \(ancien niveau\)/);
+});
+
+test("fil : plus d'outil « Fil » ; la station propose « aucun » / « un fil » (sans « celui du niveau » s'il n'y a pas de fil de niveau) ; un fil posé sur UNE station suffit au jeu", async () => {
+  const { TOOLS } = await import("../src/editor/core/options.js");
+  const { setStationTether } = await import("../src/editor/core/settings.js");
+  const { buildLevel } = await import("../src/core/loader.js");
+  assert.equal(TOOLS.some((t) => t.id === "tether"), false);
+  const doc = { ...clean(all()), tether: undefined, view: undefined, loops: undefined, traps: [], plates: [], triggers: [], cleaners: [] }, root = fakeEl("aside");
+  const P = createProps(root, { act: () => {} });
+  P.render({ doc, selection: { kind: "station", id: "s1" }, status: { state: "non validé", errors: [] }, hint: "", prefs: { density: 1280 } });
+  const t = text(root);
+  assert.match(t, /Fil de cette station/); assert.match(t, /un fil/); assert.doesNotMatch(t, /celui du niveau/);
+  const withRope = setStationTether({ ...doc, stations: doc.stations.map((s) => ({ ...s, gravity: undefined, tether: undefined })) }, "s1", 400);
+  assert.equal(withRope.tether, undefined, "aucun fil de niveau ajouté");
+  assert.equal(withRope.stations[0].tether, 400);
+  assert.ok(buildLevel(withRope).tether, "le jeu construit le fil depuis la station seule");
+  const old = { ...doc, tether: { length: 300 } };
+  P.render({ doc: old, selection: { kind: "station", id: "s1" }, status: { state: "non validé", errors: [] }, hint: "", prefs: { density: 1280 } });
+  assert.match(text(root), /celui du niveau \(300 px\)/, "ancien niveau : le choix reste");
+});
+
+// BULLE D'AIDE dans l'éditeur (24/12/2026, demande de l'utilisateur : le texte cachait le niveau) : une petite icône seulement,
+// le texte n'est dessiné que pour la bulle SÉLECTIONNÉE
+async function hintTexts(mod, selected) {
+  const said = [];
+  const c2 = new Proxy({}, { get: (o, k) => (k in o ? o[k] : k === "measureText" ? () => ({ width: 10 }) : k === "fillText" ? (t) => said.push(String(t)) : () => {}), set: (o, k, v) => { o[k] = v; return true; } });
+  const v = mod.createView({ getContext: () => c2, clientWidth: 800, clientHeight: 600, width: 0, height: 0 });
+  v.resize(); v.fit(1280);
+  const doc = { width: 1280, entry: { x: 96, y: 600 }, exit: { x: 1180, y: 560, w: 40, h: 80 }, terrain: [FLOOR], hints: [{ id: "a", x: 400, y: 560, text: "Texte de la bulle", zone: { x: 300, y: 500, w: 100, h: 140 } }] };
+  v.draw({ doc, selection: selected ? { kind: "hint", id: "a" } : null, grid: { step: 16, on: false }, showAllLinks: false, draft: null, linkFrom: null, cursor: null });
+  return said.filter((t) => t.includes("Texte de la bulle")).length;
+}
+test("éditeur : la bulle d'aide est une icône discrète ; son texte n'apparaît que sélectionnée ; défaut réintroduit vu", async () => {
+  const view = await import("../src/editor/view.js");
+  assert.equal(await hintTexts(view, false), 0, "non sélectionnée : aucun texte sur le niveau");
+  assert.equal(await hintTexts(view, true), 1, "sélectionnée : son texte est montré");
+  const { srcMutant } = await import("./helpers/src-mutant.js");
+  const bad = await srcMutant("src/editor/view.js", [['if (sel && sel.kind === "hint" && sel.id === h.id) {', "if (true) {"]]);
+  assert.equal(await hintTexts(bad, false), 1, "défaut (texte toujours dessiné) : vu");
+});

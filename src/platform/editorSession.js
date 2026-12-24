@@ -136,20 +136,22 @@ export function createEditorSession(d) {
   }
   function linkClick(hit) {
     const doc = history.doc;
-    const ok = (r) => r && (r.kind === "plate" || r.kind === "trap" || r.kind === "trigger");
+    const ok = (r) => r && (r.kind === "plate" || r.kind === "trap" || r.kind === "trigger" || r.kind === "hint");   // BULLE D'AIDE : bouton → bulle
     if (!ok(hit)) { linkFrom = null; say("Touchez un bouton ou un déclencheur, puis un piège (ou l'inverse)."); return; }
     if (!linkFrom || sameRef(linkFrom, hit)) { linkFrom = sameRef(linkFrom, hit) ? null : hit; selection = hit; say(linkFrom ? "Maintenant, touchez l'autre élément du lien." : TOOL_HINTS.link); return; }
     const plate = [linkFrom, hit].find((r) => r.kind === "plate" || r.kind === "trigger") || null;
-    const trap = [linkFrom, hit].find((r) => r.kind === "trap") || null;
+    const trap = [linkFrom, hit].find((r) => r.kind === "trap" || r.kind === "hint") || null;
     linkFrom = null;
-    if (!plate || !trap) { say("Un lien relie un bouton ou un déclencheur à un piège (porte, pointes…)."); return; }
+    if (trap && trap.kind === "hint" && plate && plate.kind === "trigger") { say("Une bulle d'aide se relie à un bouton, un interrupteur ou un détecteur."); return; }
+    if (!plate || !trap) { say("Relier : touchez ce qui commande (bouton, interrupteur, détecteur), puis ce qu'il actionne (porte, laser, pointes, portail, portail antigravité)."); return; }
     const r = run(() => (plate.kind === "trigger" ? toggleTriggerLink(doc, plate.id, trap.id) : toggleLink(doc, plate.id, trap.id)));
-    if (r) say(r.linked ? `Lien ajouté : badge ${linkBadges(history.doc).traps[trap.id]} sur le bouton et le piège.` : "Lien retiré.", 3.5);
+    if (r) say(r.linked ? `Lien ajouté : badge ${linkBadges(history.doc)[trap.kind === "hint" ? "hints" : "traps"][trap.id]} sur le bouton et ${trap.kind === "hint" ? "la bulle" : "le piège"}.` : "Lien retiré.", 3.5);
   }
   function setTool(id) {
     popup = null; linkFrom = null;
     if (FIELD_TOOLS.has(id)) { tool = "select"; if (run(() => applyFieldTool(history.doc, id))) say(TOOL_HINTS[id], 4); refreshPanel(); return; }
-    tool = id; if (id !== "select") selection = null;
+    if (id === tool) id = "select";                                    // 2e appui sur l'outil actif : il se termine
+    tool = id;
     say(TOOL_HINTS[id] ? TOOL_HINTS[id].replace(/Cliquez/g, "Touchez").replace(/cliquez/g, "touchez").replace(/clic seul/g, "toucher seul") : "", 4);
   }
 
@@ -157,8 +159,9 @@ export function createEditorSession(d) {
   /** Outils d'une catégorie : ceux du cœur commun, grisés avec leur raison (mêmes règles que le PC). */
   function toolsOf(family) {
     return TOOLS.filter((t) => t.family === family).map((t) => {
-      const st = toolState(history.doc, t.id);
-      return { id: "tool:" + t.id, label: t.label, disabled: !st.ok, reasons: st.reasons, active: tool === t.id };
+      const on = t.id === "loops" && !!history.doc.loops;               // INTERRUPTEUR « Permettre boucles temporelles » : oui / non
+      const st = on ? { ok: true, reasons: [] } : toolState(history.doc, t.id);
+      return { id: "tool:" + t.id, label: t.label + (t.id === "loops" ? (on ? " : oui" : " : non") : ""), disabled: !st.ok, reasons: st.reasons, active: tool === t.id || on };
     });
   }
   /** Description de tout ce qui est affiché (boutons et positions) : pure, comparée pour ne reconstruire que si elle change. */
@@ -168,8 +171,11 @@ export function createEditorSession(d) {
     out.top.push({ id: "menu", label: TOP_LABELS.menu, icon: "menu", rect: t.menu, active: popup && popup.kind === "menu" });
     out.top.push({ id: "undo", label: TOP_LABELS.undo, rect: t.undo, disabled: !history.canUndo() });
     out.top.push({ id: "redo", label: TOP_LABELS.redo, rect: t.redo, disabled: !history.canRedo() });
-    // bouton permanent « Sélectionner / Déplacer » (comme l'outil Sélection du PC) : actif en mode sélection ; sinon il nomme l'outil de pose en cours et y met fin
-    out.top.push({ id: "tool", label: "Sélectionner / Déplacer", sub: tool === "select" ? "touchez un objet" : `Outil : ${curTool ? curTool.label : tool} — touchez ici pour sélectionner`, rect: t.tool, active: tool === "select", wide: true });
+    // plus de bouton « Sélectionner » (22/12/2026) : toucher un objet le sélectionne avec n'importe quel outil. Pendant une pose,
+    // ce bouton nomme l'outil en cours et le termine ; sans outil, il le rappelle seulement (désactivé).
+    out.top.push(tool === "select"
+      ? { id: "tool", label: "Aucun outil", sub: "touchez un objet pour le choisir", rect: t.tool, disabled: true, wide: true }
+      : { id: "tool", label: `Outil : ${curTool ? curTool.label : tool}`, sub: "touchez ici pour le terminer", rect: t.tool, active: true, wide: true });
     out.top.push({ id: "test", label: TOP_LABELS.test, sub: st.validated ? "validé" : "à valider", icon: "test", rect: t.test, accent: true });
     out.top.push({ id: "level", label: TOP_LABELS.level, icon: "level", rect: t.level, active: panel === "level" });
     CATEGORIES.forEach((c, i) => out.column.push({ id: "cat:" + c.id, label: c.label, lines: c.lines, rect: lay.column[i], active: !!(popup && popup.kind === "cat" && popup.i === i) || (curTool && curTool.family === c.id) }));
@@ -187,7 +193,7 @@ export function createEditorSession(d) {
       out.popup = { title: "Ouvrir", rect: p.rect, items };
     }
     const area = visibleStage(lay, !!panel);
-    if (selection && tool === "select" && !drag && !popup) {
+    if (selection && tool !== "link" && !drag && !popup) {
       const r = rectOf(docNow(), selection);
       if (r) {
         const a = view.toScreen(r.x, r.y), b = view.toScreen(r.x + r.w, r.y + r.h);
@@ -327,16 +333,16 @@ export function createEditorSession(d) {
     }
     if (popup) { popup = null; drag = { type: "none" }; return; }      // toucher le niveau ferme la fenêtre ouverte
     const doc = history.doc, w = view.toWorld(s.x, s.y), zoom = view.cam.zoom;
-    if (tool === "select" || tool === "link") {
-      if (tool === "select" && selection && isResizable(doc, selection)) {
+    {                                                                  // SÉLECTION AUTOMATIQUE : un objet sous le doigt est choisi, quel que soit l'outil
+      if (tool !== "link" && selection && isResizable(doc, selection)) {
         const h = view.handleAt(rectOf(doc, selection), s.x, s.y, handleHalf(rectOf(doc, selection), s));
         if (h) { drag = { type: "resize", ref: selection, handle: h, orig: rectOf(doc, selection), start: w, s0: s, moved: false }; return; }
       }
-      const hit = hitTest(doc, w.x, w.y, HIT_TOL / zoom, 1 / zoom);
+      const hit = hitTest(doc, w.x, w.y, tool === "select" || tool === "link" ? HIT_TOL / zoom : 0, 1 / zoom);   // outil de pose : sans marge (poser juste au-dessus du sol reste possible)
       if (tool === "link") { drag = { type: "tap", hit, s0: s }; return; }
       if (hit) { drag = { type: "move", ref: hit, start: w, s0: s, moved: false, orig: rectOf(doc, hit), was: selection }; selection = hit; return; }
-      drag = { type: "pan", s0: s, last: s, moved: false };
-      return;
+      if (tool === "select") { drag = { type: "pan", s0: s, last: s, moved: false }; return; }
+      selection = null;                                                // espace vide + outil de pose : on pose (plus bas)
     }
     if (DRAW_TOOLS.has(tool)) { const x0 = snapTo(w.x, step()), y0 = snapTo(w.y, step()); drag = { type: "draw", kind: tool, x0, y0, x1: x0, y1: y0, s0: s }; drawDirty = true; return; }
     drag = { type: "tap", s0: s };                                     // pose par toucher : au relâchement (un 2e doigt l'annule)

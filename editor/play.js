@@ -9,6 +9,8 @@ import { createGame, stepGame } from "../src/core/game.js";
 import { unrle } from "../src/core/replay.js";
 import { LOGICAL_W, LOGICAL_H } from "../src/core/constants.js";
 import { createRenderer } from "../src/render/renderer.js";
+import { createHintLayer } from "../src/platform/hints.js";
+import { drawIcon } from "../src/render/icons.js";
 import { createInput } from "../src/platform/input.js";
 import { createStepper } from "../src/platform/loop.js";
 import { stationKeyMask, stationSlots, squadRoster, pickMask } from "../src/platform/squadui.js";
@@ -45,9 +47,19 @@ export function createPlayer(opts) {
   input.onTap("menu", () => opts.onExit());
 
   const stepper = createStepper({ step });
+  // BULLES D'AIDE pendant l'essai (le même calque que le jeu, platform/hints.js) : touches du CLAVIER, dans le cadre du canvas
+  // Ouverte : l'essai est en PAUSE (rien n'est enregistré) jusqu'à OK ou Entrée.
+  const release = () => gate.handlers.blur.forEach((fn) => fn());        // relâche toutes les touches (comme une perte de focus)
+  const hints = createHintLayer(document, document.body, { paintIcon: (g, kind, px) => drawIcon(g, kind, px), onOpen: release, onClose: () => { release(); stepper.reset(); last = null; } });
+  function drawHints() {
+    if (!state || !level.hints || choosing >= 0) { hints.hide(); return; }
+    const r = canvas.getBoundingClientRect();
+    hints.update(level, state, { canOpen: state.phase === "PLAYING", touch: false, dpr: window.devicePixelRatio || 1, area: { left: r.left, top: r.top, right: r.left + r.width, bottom: r.top + r.height } });
+  }
 
   function restart() {
     events = []; state = createGame(level, events); rec = []; cursor = 0; after = 0; done = false;
+    hints.reset();
     renderer.reset(); renderer.consume(events);
   }
 
@@ -56,6 +68,7 @@ export function createPlayer(opts) {
     events = [];
     let mask;
     if (choosing >= 0) return;                                          // choix du corps ouvert : monde en PAUSE
+    if (hints.isOpen()) { input.mask(); return; }                       // BULLE D'AIDE ouverte : PAUSE (rien n'est enregistré)
     if (mode === "replay") {
       if (cursor < runs.length) mask = runs[cursor++];
       else { mask = 0; if (++after > REPLAY_GRACE_TICKS) { done = true; opts.onReplayEnd(false); return; } }
@@ -79,6 +92,7 @@ export function createPlayer(opts) {
     stepper.advance(t - last); last = t;
     ctx.setTransform(canvas.width / LOGICAL_W, 0, 0, canvas.height / LOGICAL_H, 0, 0);
     if (state) { renderer.draw(state, level, t); drawRobots(); }
+    drawHints();
     raf = requestAnimationFrame(frame);
   }
 
@@ -166,6 +180,8 @@ export function createPlayer(opts) {
     get mode() { return mode; },
     get doc() { return doc; },
     get level() { return level; },
+    get state() { return state; },
+    get hints() { return hints; },
     /**
      * Lance un essai (le niveau a déjà passé le chargeur).
      * @param {Object} levelDoc texte du niveau (gardé pour savoir ce qui a été essayé)
@@ -184,7 +200,7 @@ export function createPlayer(opts) {
     stop() {
       closeChooser(); extra = 0; pickTarget = null; robotsKey = ""; if (opts.robots) { opts.robots.hidden = true; opts.robots.replaceChildren(); }
       if (raf !== null) cancelAnimationFrame(raf);
-      raf = null; state = null; level = null; doc = null;
+      raf = null; state = null; level = null; doc = null; hints.reset();
       gate.handlers.blur.forEach((fn) => fn());
     },
     /** Taille du canvas : 16:9 dans la place donnée (px CSS). */
@@ -196,6 +212,9 @@ export function createPlayer(opts) {
     },
     /** Touche du clavier pendant l'essai (transmise au clavier du jeu). */
     key(e) {
+      // BULLE D'AIDE : Entrée = OK ; les autres appuis sont ignorés, mais un RELÂCHEMENT passe toujours (sinon la touche resterait
+      // enfoncée pour le jeu et le robot repartirait seul après OK) ; Échap quitte toujours l'essai
+      if (hints.isOpen() && e.code !== "Escape" && e.type === "keydown") { if (e.code === "Enter" || e.code === "NumpadEnter") hints.close(); return; }
       if (choosing >= 0) {                                               // choix du corps ouvert : 1 à 4 choisit, Échap ferme
         if (e.type === "keydown") { if (e.code === "Escape") closeChooser(); else { const k = /^Digit([1-4])$/.exec(e.code); if (k) { const b = opts.chooser.querySelectorAll("button")[+k[1] - 1]; if (b) b.click(); } } }
         return;

@@ -13,14 +13,13 @@
 
 import { DOOR_CLOSE_TICKS, doorHousing } from "../core/traps.js";
 import { portalPhase, padRole, IDLE_LIFT, rayWindows } from "./gateAnim.js";
-import { tempoTicks, tempoFlip } from "../core/tempo.js";
 import { createReveal, rectOfKey, alphaContext } from "./reveal.js";
 import { COLORS, PRINTER_LOOK } from "./palette.js";
 import { createHalo } from "./halo.js";
 import { buildBackground, buildTerrain } from "./scenery.js";
 import { livePose, deadPose } from "./pose.js";
 import { drawBot } from "./robots.js";
-import { ropeView, beads, hookGeometry, spoolGeometry, spoolTurns, ROPE, heldRopeViews } from "./tether.js";
+import { ropeView, ropePieces, beads, hookGeometry, spoolGeometry, spoolTurns, ROPE, heldRopeViews } from "./tether.js";
 import { stationView, stationGeometry, drawStationExtras, createSilhouettes, stationState, STATION_LOOK, stationFlipped, stationAxis } from "./stations.js";
 import { inGravityFrame } from "./flip.js";
 import { dirOf } from "../core/sense.js";
@@ -669,29 +668,6 @@ export function createRenderer(ctx, opts = {}) {
     });
   }
 
-  function drawTempoBadge(u, p, w, S, I) {
-    const A = tempoTicks(u.params),
-      k = (p.tick % A) / A,
-      O = k > 0.75,
-      R = O ? "#ffb020" : "#7affd6",
-      $ = w + I / 2,
-      W = S - 10;
-    ((ctx.fillStyle = "#0a0f18"),
-      ctx.beginPath(),
-      ctx.arc($, W, 7, 0, Math.PI * 2),
-      ctx.fill(),
-      (ctx.strokeStyle = R),
-      (ctx.lineWidth = 1.5),
-      ctx.beginPath(),
-      ctx.arc($, W, 7, 0, Math.PI * 2),
-      ctx.stroke(),
-      (ctx.fillStyle = R),
-      ctx.beginPath(),
-      ctx.moveTo($, W),
-      ctx.arc($, W, 4.5, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * (1 - k)),
-      ctx.closePath(),
-      ctx.fill());
-  }
   const TP = "#8fe8ff",
     GV = "#ff3fa8";
   function portalRings(u, p, w, S, I, A, k = "back") {
@@ -975,7 +951,7 @@ export function createRenderer(ctx, opts = {}) {
               doorAnim.set(I, D),
               S_.params.orient === "H" ? drawDoorH(O, D, w, x, S_.params.side) : S_.params.closeFrom === "BOTTOM" ? drawDoorUp(O, D, w, x) : drawDoor(O, D, w, x));
           }
-          S_.params && S_.params.tempo > 0 && drawTempoBadge(S_, p, R, $, W);
+          // (chronomètre des bascules automatiques retiré le 22/12/2026, demande de l'utilisateur : la bascule n'est pas annoncée)
         }));
     });
   }
@@ -1263,8 +1239,8 @@ export function createRenderer(ctx, opts = {}) {
     // fils des CARCASSES RETENUES : gris, en tirets, plus fins, sans perles, point au bout ; estompés avec la carcasse (sous les fils vivants)
     for (const h of heldRopeViews(u, level)) {
       ctx.globalAlpha = h.alpha; ctx.strokeStyle = DEAD_ROPE_COL; ctx.lineWidth = ROPE.deadWidth; ctx.lineCap = "round"; ctx.setLineDash(ROPE.deadDash);
-      ctx.beginPath(); ctx.moveTo(h.pts[0].x, h.pts[0].y);
-      for (let i = 1; i < h.pts.length; i++) ctx.lineTo(h.pts[i].x, h.pts[i].y);
+      ctx.beginPath();
+      for (const part of ropePieces(h.pts, h.gaps)) { ctx.moveTo(part[0].x, part[0].y); for (let i = 1; i < part.length; i++) ctx.lineTo(part[i].x, part[i].y); }
       ctx.stroke(); ctx.setLineDash([]);
       ctx.fillStyle = DEAD_ROPE_COL; ctx.beginPath(); ctx.arc(h.end.x, h.end.y, ROPE.deadDot, 0, Math.PI * 2); ctx.fill();
       ctx.globalAlpha = 1; ctx.lineCap = "butt";
@@ -1275,11 +1251,12 @@ export function createRenderer(ctx, opts = {}) {
       if (!v) continue;                                                     // le fil part TOUJOURS de la bobine, même robot sur sa station
       const pts = v.pts;
       ctx.strokeStyle = ROPE_COL; ctx.lineWidth = v.look === "HUNG" ? 2 : 1.5; ctx.lineCap = "round";
-      const line = v.curve || pts;                                          // qui pend : courbe échantillonnée (sans saut aux coins)
-      ctx.beginPath(); ctx.moveTo(line[0].x, line[0].y);
-      for (let i = 1; i < line.length; i++) ctx.lineTo(line[i].x, line[i].y);
+      // qui pend : courbe échantillonnée (sans saut aux coins) ; par un portail : morceaux séparés (trait levé entre l'entrée et la sortie)
+      const parts = v.curve ? [v.curve] : ropePieces(pts, v.gaps);
+      ctx.beginPath();
+      for (const part of parts) { ctx.moveTo(part[0].x, part[0].y); for (let i = 1; i < part.length; i++) ctx.lineTo(part[i].x, part[i].y); }
       ctx.stroke();
-      if (v.sag === 0) { ctx.fillStyle = ROPE_COL; for (const p of beads(pts)) { ctx.beginPath(); ctx.arc(p.x, p.y, 1.3, 0, Math.PI * 2); ctx.fill(); } }
+      if (v.sag === 0) { ctx.fillStyle = ROPE_COL; for (const part of parts) for (const p of beads(part)) { ctx.beginPath(); ctx.arc(p.x, p.y, 1.3, 0, Math.PI * 2); ctx.fill(); } }
       ctx.lineCap = "butt";
     }
   }

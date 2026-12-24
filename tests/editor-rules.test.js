@@ -126,22 +126,16 @@ const CASES = {
     apply: setTrapParam("scope") },
   // vue
   "view-bounds": { key: "view", blocked: { doc: one(), value: { x: 0, y: 0, w: 1280, h: 700 } }, allowed: { doc: one(), value: { x: 0, y: 0, w: 1280, h: 720 } }, apply: (d, v) => ({ ...d, view: v }) },
+  // bulles d'aide (24/12/2026) : 10 au plus
+  "hint-max": { what: "hint", blocked: { ...one(), hints: Array.from({ length: 10 }, (_, i) => ({ id: "b" + i, x: 100, y: 100, text: "t", zone: { x: 0, y: 0, w: 10, h: 10 } })) }, allowed: one(),
+    apply: (d) => ({ ...d, hints: [...(d.hints || []), { id: "nouvelle", x: 100, y: 100, text: "t", zone: { x: 0, y: 0, w: 10, h: 10 } }] }) },
   // boucles, portails, fil
-  "loops-needs-robots": { what: "loops", blocked: one(), allowed: squad(1), apply: (d) => ({ ...d, loops: {} }) },
   "loops-portals": { what: "loops", blocked: addPortals(squad(1)), allowed: squad(1), apply: (d) => ({ ...d, loops: {} }) },
-  "loops-tether": { what: "loops", blocked: st(1, { tether: { length: 400 } }), allowed: st(1), apply: (d) => ({ ...d, loops: {} }) },
   "portal-loops": { what: "portal", blocked: squad(1, { loops: {} }), allowed: squad(1), apply: addPortals },
-  "portal-tether": { what: "portal", blocked: st(1, { tether: { length: 400 } }), allowed: st(1), apply: addPortals },
   "tether-needs-stations": { what: "tether", blocked: one(), allowed: st(1), apply: (d) => ({ ...d, tether: { length: 400 } }) },
-  "tether-loops": { what: "tether", blocked: st(1, { loops: {} }), allowed: st(1), apply: (d) => ({ ...d, tether: { length: 400 } }) },
-  "tether-portals": { what: "tether", blocked: addPortals(st(1)), allowed: st(1), apply: (d) => ({ ...d, tether: { length: 400 } }) },
   "tether-gravityEvents": { what: "tether", blocked: st(1, { gravityEvents: [{ tick: 60 }] }), allowed: st(1, { gravityEvents: [] }), apply: (d) => ({ ...d, tether: { length: 400 } }) },
   // fil par station (21/12/2026)
   "tether-all-free": { what: "tether", blocked: (() => { const d = st(1); d.stations[0].tether = null; return d; })(), allowed: st(1), apply: (d) => ({ ...d, tether: { length: 400 } }) },
-  "station-tether-loops": { key: "station.tether", blocked: { doc: st(1, { loops: {} }), value: 300, ctx: (d) => ({ station: stationOf(d, "s1") }) },
-    allowed: { doc: st(1, { loops: {} }), value: null, ctx: (d) => ({ station: stationOf(d, "s1") }) }, apply: (d, v, c) => { const n = clone(d); stationOf(n, c.station.id).tether = v; return n; } },
-  "station-tether-portals": { key: "station.tether", blocked: { doc: addPortals(st(1)), value: 300, ctx: (d) => ({ station: stationOf(d, "s1") }) },
-    allowed: { doc: st(1), value: 300, ctx: (d) => ({ station: stationOf(d, "s1") }) }, apply: (d, v, c) => { const n = clone(d); stationOf(n, c.station.id).tether = v; return n; } },
   "station-tether-gravityEvents": { key: "station.tether", blocked: { doc: st(1, { gravityEvents: [{ tick: 60 }] }), value: 300, ctx: (d) => ({ station: stationOf(d, "s1") }) },
     allowed: { doc: st(1, { gravityEvents: [] }), value: 300, ctx: (d) => ({ station: stationOf(d, "s1") }) }, apply: (d, v, c) => { const n = clone(d); stationOf(n, c.station.id).tether = v; return n; } },
   "station-tether-last": { key: "station.tether", blocked: { doc: st(1, { tether: { length: 400 } }), value: null, ctx: (d) => ({ station: stationOf(d, "s1") }) },
@@ -279,16 +273,17 @@ test("table des options : une ligne par clé, familles et étapes connues, tous 
   for (const t of O.TOOLS) if (t.option) assert.ok(O.optionOf(t.option), `outil ${t.id} : option ${t.option} connue`);
 });
 
-test("palette : un niveau à stations grise le départ avec sa raison ; un niveau à boucles grise portail et fil ; un niveau simple ne grise que les étapes à venir", () => {
+test("palette : un niveau à stations grise le départ avec sa raison ; un niveau à boucles grise le portail (le fil est permis) ; un niveau simple ne grise que les étapes à venir", () => {
   assert.deepEqual(R.toolState(st(1), "entry").reasons, [R.ruleOf("stations-entry").reason]);
   assert.equal(R.toolState(squad(1, { loops: {} }), "portal").ok, false);
-  assert.equal(R.toolState(st(1, { loops: {} }), "tether").ok, false);
+  assert.equal(R.toolState(st(1, { loops: {} }), "tether").ok, true, "fil + boucles permis (22/12/2026)");
   for (const t of O.TOOLS) {
     const s = R.toolState(one(), t.id);
     if (["entry", "block", "door", "plate", "link", "spikes", "exit", "select", "portal", "inverter", "crumble", "view", "trigger", "purge", "laser", "gravityFlip", "janitor", "warden", "checkpoint", "squad", "team"].includes(t.id)) assert.equal(s.ok, true, `${t.id} : ${s.reasons}`);
   }
   // un niveau simple (un seul robot) : stations, boucles, fil et réserve sont grisés avec leur raison
-  for (const what of ["station", "loops", "tether", "budget"]) assert.equal(R.toolState(one(), what).ok, false, what);
+  for (const what of ["station", "tether", "budget"]) assert.equal(R.toolState(one(), what).ok, false, what);
+  assert.equal(R.toolState(one(), "loops").ok, true, "boucles permises avec un seul robot (22/12/2026)");
 });
 
 // ------------------------------------------------------------------ défauts réintroduits
@@ -296,8 +291,8 @@ test("palette : un niveau à stations grise le départ avec sa raison ; un nivea
 /** Copie de src/core + src/editor/core avec UN défaut dans `file` ; renvoie les modules rules et options. */
 async function mutant(name, file, from, to) {
   const root = path.join(TMP, name, "src");
-  fs.cpSync(path.join(SRC, "core"), path.join(root, "core"), { recursive: true, filter: (p) => !/\.mutant-/.test(p) })   // (copies mutantes posées un instant par d'autres tests en parallèle);
-  fs.cpSync(path.join(SRC, "editor", "core"), path.join(root, "editor", "core"), { recursive: true, filter: (p) => !/\.mutant-/.test(p) })   // (copies mutantes posées un instant par d'autres tests en parallèle);
+  fs.cpSync(path.join(SRC, "core"), path.join(root, "core"), { recursive: true, filter: (p) => !/\.mutant-/.test(p) });   // (copies mutantes posées un instant par d'autres tests en parallèle)
+  fs.cpSync(path.join(SRC, "editor", "core"), path.join(root, "editor", "core"), { recursive: true, filter: (p) => !/\.mutant-/.test(p) });   // (copies mutantes posées un instant par d'autres tests en parallèle)
   const f = path.join(root, "editor", "core", file), src = fs.readFileSync(f, "utf8").replace(/\r\n/g, "\n");
   assert.equal(src.split(from).length, 2, `défaut « ${name} » : motif absent ou multiple dans ${file}`);
   fs.writeFileSync(f, src.replace(from, to));

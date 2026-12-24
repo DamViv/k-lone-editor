@@ -4,7 +4,7 @@
 
 import {
   addRect, addPlate, setEntry, setExit, addCleaner, placeOnGrid, snapTo, moveTo, resizeTo, setProp, setLinkMode, toggleLink, setName,
-  toggleTriggerLink, PLATE_SIZE, ROBOT_SIZE, EXIT_SIZE, CLEANER_SIZE, DEFAULT_SIZE, snapPosition, settleOnSurface,
+  toggleTriggerLink, setHint, PLATE_SIZE, ROBOT_SIZE, EXIT_SIZE, CLEANER_SIZE, DEFAULT_SIZE, snapPosition, settleOnSurface,
 } from "./edit.js";
 import {
   addStation, addSquad, addCheckpoint, CHECKPOINT_SIZE, setStationBody, setStationPre, setStationUnlock, setBudgetTotal, setBudgetPer,
@@ -41,7 +41,7 @@ export function moveSnapped(doc, ref, x, y, step, reach = 0) {
 /** Longueur du fil posé par l'outil FIL (px). */
 export const TETHER_DEFAULT = 400;
 /** Outils qui TRACENT un rectangle (un clic seul pose la taille par défaut). */
-export const DRAW_TOOLS = Object.freeze(new Set(["block", "spikes", "door", "crumble", "laser", "gravityFlip", "portal", "inverter", "trigger", "purge", "view"]));
+export const DRAW_TOOLS = Object.freeze(new Set(["block", "spikes", "door", "crumble", "laser", "gravityFlip", "portal", "inverter", "trigger", "purge", "view", "detector", "hint"]));
 /** Outils qui POSENT un objet au clic (applyClickTool). */
 export const CLICK_TOOLS = Object.freeze(new Set(["janitor", "warden", "plate", "entry", "exit", "station", "squad", "checkpoint"]));
 /** Outils qui règlent un champ du niveau au lieu de poser un objet. */
@@ -51,22 +51,23 @@ export const FIELD_TOOLS = Object.freeze(new Set(["loops", "tether", "team"]));
 export const TOOL_HINTS = Object.freeze({
   select: "Cliquez un élément pour le choisir, glissez pour le déplacer, tirez une poignée pour le redimensionner.",
   block: "Tracez un rectangle (clic seul : 64 × 32).", spikes: "Tracez des pointes (clic seul : 64 × 16). Collées sous un bloc, elles pendent.",
-  door: "Tracez une porte (clic seul : 20 × 120). Plus large que haute = trappe.", plate: "Cliquez pour poser un bouton (près d'un sol ou d'un plafond, il s'y colle), puis reliez-le avec l'outil LIEN.",
-  link: "Cliquez un bouton ou un déclencheur, puis un piège (ou l'inverse) : ajoute le lien, ou le retire s'il existe.",
+  door: "Tracez une porte (clic seul : 20 × 120). Plus large que haute = trappe.", plate: "Cliquez pour poser un bouton (près d'un sol ou d'un plafond, il s'y colle), puis reliez-le avec l'outil Relier.",
+  link: "Cliquez ce qui commande (bouton, interrupteur, détecteur), puis ce qu'il actionne (porte, laser, pointes, portail, portail antigravité, inverseur de gravité global, bulle d'aide), ou l'inverse : ajoute le lien, ou le retire s'il existe.",
   entry: "Cliquez pour poser le départ (un seul).", exit: "Cliquez pour poser la sortie (une seule).",
   station: "Cliquez pour poser une station (4 au plus ; près du sol, elle s'y pose). Ses corps, son robot pré-imprimé et son verrou : panneau des propriétés.",
   squad: "Cliquez pour poser un robot en veille (7 au plus). Son corps : panneau des propriétés.",
   checkpoint: "Cliquez pour poser un point de contrôle (zone de passage 40 × 80).",
   team: "Équipe finie ajoutée : réglez son ordre et ses corps dans les réglages du niveau.",
-  crumble: "Tracez un sol qui s'effondre (clic seul : 64 × 16).", view: "Tracez le cadre de la vue fixe : son bas est collé au bas du monde (720).",
+  detector: "Tracez la zone d'un détecteur (clic seul : faisceau 6 × 120) : tout ce qui y entre l'actionne. Puis outil Relier : ce détecteur, puis une porte, un laser… Visible ou invisible : ses propriétés.", crumble: "Tracez un sol qui s'effondre quand un robot s'y pose (clic seul : 64 × 16).", view: "Tracez le cadre de la vue fixe : son bas est collé au bas du monde (720).",
   portal: "Tracez un portail (clic seul : 40 × 80). Le suivant se relie au portail resté seul.",
-  inverter: "Tracez la pastille d'un inverseur (clic seul : 44 × 8), posée SUR le sol (↑) ou SOUS le plafond (↓) : près d'une surface, elle s'y colle.",
-  trigger: "Tracez la zone d'un déclencheur, puis outil LIEN : touchez-le, puis un piège (au moins un).",
+  inverter: "Tracez la pastille d'un portail antigravité (clic seul : 44 × 8), posée SUR le sol (↑) ou SOUS le plafond (↓) : près d'une surface, elle s'y colle.",
+  trigger: "Tracez la zone d'un déclencheur, puis outil Relier : touchez-le, puis un piège (au moins un).",
   purge: "Tracez une zone de purge (clic seul : 120 × 80).",
+  hint: "Tracez la zone d'une bulle d'aide (clic seul : 160 × 120) : en jeu, un grand panneau s'ouvre au centre quand le robot dirigé y entre, et le jeu attend OK. Pour l'ouvrir quand un bouton est enfoncé, reliez-la depuis ce bouton (outil Relier). Texte : dans ses réglages. Jetons : {gauche} {droite} {saut} {off}.",
   laser: "Tracez un laser (clic seul : 10 × 160). Son émetteur et son rythme : panneau des propriétés.",
-  gravityFlip: "Tracez une zone d'inversion de gravité au toucher (clic seul : 40 × 80).",
+  gravityFlip: "Posez un inverseur de gravité global (clic seul : 40 × 80), puis reliez-lui un bouton, un interrupteur ou un détecteur (outil Relier) : chaque appui retourne la gravité de tout le niveau.",
   janitor: "Cliquez pour poser un nettoyeur JANITOR (jamais près d'un départ).", warden: "Cliquez pour poser un gardien WARDEN (jamais près d'un départ).",
-  loops: "Boucles ajoutées : réglez leur durée dans les réglages du niveau.", tether: "Fil ajouté : réglez sa longueur dans les réglages du niveau.",
+  loops: "Boucles temporelles : touchez de nouveau pour les retirer ; durée d'un enregistrement dans les réglages du niveau.", tether: "Fil ajouté : réglez sa longueur dans les réglages du niveau.",
 });
 
 /**
@@ -74,7 +75,7 @@ export const TOOL_HINTS = Object.freeze({
  * @returns {Object} nouveau niveau
  */
 export function applyFieldTool(doc, id) {
-  if (id === "loops") return setLoops(doc, LOOP_TICKS_DEFAULT);
+  if (id === "loops") return setLoops(doc, doc.loops ? null : LOOP_TICKS_DEFAULT);   // INTERRUPTEUR (22/12/2026) : oui / non
   if (id === "tether") return setTether(doc, TETHER_DEFAULT);
   if (id === "team") return setTeam(doc, { mode: "FREE", bodies: [rosterOf(doc)[0]] });
   throw new Error("outil de champ inconnu : " + id);
@@ -114,5 +115,5 @@ export const ACTIONS = Object.freeze({
   rosterBody: setRosterBody, startChassis: chooseStartChassis, team: setTeam, squadChassis: setSquadChassis, gravity: setLevelGravity,
   maxCarcasses: setMaxCarcasses, option: setOption, requires: setRequires, triggerLink: toggleTriggerLink, activation: setActivation,
   width: setWidth, seed: setSeed, view: setView, loops: setLoops, tether: setTether, stationTether: setStationTether,
-  stationGravity: setStationGravity, difficulty: setDifficulty, tags: setTags, notes: setDesignNotes,
+  stationGravity: setStationGravity, difficulty: setDifficulty, tags: setTags, notes: setDesignNotes, hint: setHint,
 });

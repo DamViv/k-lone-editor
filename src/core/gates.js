@@ -15,7 +15,7 @@ import { startDissolve, destroyCarcass } from "./carcasses.js";
 import { ridersOn, riderTower } from "./load.js";
 import { idleToCarcass } from "./squad.js";
 import { afterGravityChange } from "./invert.js";
-import { tetherDx, tetherDy } from "./tether.js";
+import { tetherDx, tetherDy, relayFits, tetherWarp } from "./tether.js";
 
 /** Durée du transit d'un INVERSEUR (ticks) : 0,67 s. */
 export const TRANSIT_TICKS = 40;
@@ -122,7 +122,7 @@ function freeExcept(state, level, rect, skip) {
  * pas, et ce qu'il porte, ne passe pas : un robot devient une CARCASSE à l'ENTRÉE (là où il était : décalage de départ dy0), une
  * carcasse portée DISPARAÎT. Renvoie les passagers gardés [corps, dx, dy0, dy1].
  */
-function settlePile(state, level, robot, riders, ax, ay, fx, fy, events) {
+function settlePile(state, level, robot, riders, ax, ay, fx, fy, events, back = null) {
   const skip = new Set(riders.map((r) => r[0])), dropped = new Set(), kept = [];
   for (const [b, dx, dy0, dy1] of riders) {
     if (dropped.has(b)) continue;
@@ -132,6 +132,7 @@ function settlePile(state, level, robot, riders, ax, ay, fx, fy, events) {
   for (const [b, dx, dy0] of riders) {
     if (!dropped.has(b)) continue;
     b.x = fx + dx; b.y = fy + dy0;                                      // à l'ENTRÉE
+    if (back) tetherWarp(state, level, b, back[0], back[1]);            // FIL : renvoyé à l'entrée, il perd le relais du portail
     if (state.carcasses.includes(b)) destroyCarcass(state, b, "PORTAL", events);
     else idleToCarcass(state, level, b, "PORTAL", events);
   }
@@ -196,7 +197,10 @@ function tryRobot(state, level, events) {
     if (plan) arr = plan.arr;
     const robotFits = plan ? freeExcept(state, level, { x: arr.x, y: arr.y, w: robot.w, h: robot.h }, new Set(plan.kept.map((r) => r[0])))
       : isFree(state, level, { x: arr.x, y: arr.y, w: robot.w, h: robot.h }, null, false);
-    if (!robotFits) {
+    // PORTAIL = RELAIS DU FIL (22/12/2026) : il ne s'ouvre pas si le fil du robot ou d'un corps qu'il porte serait trop long à l'arrivée
+    const ropeShort = g.kind === "PORTAL" && level.tether && [[robot, 0, 0], ...(state.others ? pileOf(state, robot) : []).map((b) => [b, b.x - robot.x, b.y - robot.y])]
+      .some(([b, dx, dy]) => !relayFits(state, level, b, i, to, arr.x + dx, arr.y + dy));
+    if (!robotFits || ropeShort) {
       if (state.tick - (state.gateBlockedTick === undefined ? -1e9 : state.gateBlockedTick) >= BLOCKED_REPEAT_TICKS) {
         state.gateBlockedTick = state.tick;
         events.push({ type: "gateBlocked", tick: state.tick, id: def.id, x: robot.x, y: robot.y, w: robot.w, h: robot.h });
@@ -239,10 +243,16 @@ function tetherTransitStep(state, level, robot, riders, dx, dy) {
   return { dx: ax, dy: ay, cut: ax !== dx || ay !== dy };
 }
 
+/** Le robot en transit et les corps de sa pile (encore là). */
+function transitBodies(state, tr) {
+  return [state.robot, ...(tr.riders || []).map(([id]) => bodyById(state, id)).filter(Boolean)];
+}
+
 function advanceTransit(state, level, events) {
   const tr = state.transit, robot = state.robot;
   if (!robot) { state.transit = null; return; }
   const p = Math.min(1, (state.tick - tr.start) / (tr.end - tr.start));
+  let jump = false;
   if (tr.kind === "INVERTER") {
     const e = smooth(p);
     // PLUSIEURS ROBOTS (19/12/2026) : trajet en ENTIERS (règle des positions entières : un robot en veille qui le touche n'hérite
@@ -259,12 +269,17 @@ function advanceTransit(state, level, events) {
     }
     else { robot.x = tr.fx + (tr.tx - tr.fx) * e; robot.y = tr.fy + (tr.ty - tr.fy) * e; }
   }
-  else if (p >= 0.5) { robot.x = tr.tx; robot.y = tr.ty; }
+  else if (p >= 0.5) {
+    jump = robot.x !== tr.tx || robot.y !== tr.ty;                   // portail : le saut a lieu à CE tick (une seule fois)
+    robot.x = tr.tx; robot.y = tr.ty;
+  }
   else if (state.others) robot.x = tr.fx + roundSym((tr.cx - tr.fx) * smooth(Math.min(1, p / 0.2)));   // plusieurs robots : en entiers (G4)
   else robot.x = tr.fx + (tr.cx - tr.fx) * smooth(Math.min(1, p / 0.2));            // portail : il glisse doucement jusqu'au CENTRE de la pastille, où les anneaux l'entourent
   if (tr.riders) {                                                   // la pile suit le robot à écart fixe (inverseur : en bloc, option A)
     for (const [id, dx, dy0] of tr.riders) { const b = bodyById(state, id); if (b) { b.x = robot.x + dx; b.y = robot.y + dy0; } }
   }
+  // FIL : le robot et sa pile passent le portail, leur fil s'arrête au centre de l'entrée et repart du centre de la sortie
+  if (jump && level.tether) for (const b of transitBodies(state, tr)) tetherWarp(state, level, b, tr.from, tr.to);
   if (state.tick < tr.end) return;
   // arrivée : l'endroit est-il toujours libre ? (un cadavre a pu s'y poser pendant le transit)
   const arrival = { x: tr.tx, y: tr.ty, w: robot.w, h: robot.h };
@@ -278,11 +293,13 @@ function advanceTransit(state, level, events) {
     if (flipped && !tr.local) state.gravityDir = -state.gravityDir;
     events.push({ type: "gateExit", tick: state.tick, kind: tr.kind, x: robot.x, y: robot.y, w: robot.w, h: robot.h, gravity: tr.gravity });
     if (flipped && !tr.local) afterGravityChange(state, events);    // plusieurs robots : tout le niveau se retourne (invert.js)
-    const kept = riders.length ? settlePile(state, level, robot, riders, tr.tx, tr.ty, tr.fx, tr.fy, events) : [];   // place prise pendant le passage : il reste au départ
+    const back = tr.kind === "PORTAL" && level.tether ? [tr.to, tr.from] : null;
+    const kept = riders.length ? settlePile(state, level, robot, riders, tr.tx, tr.ty, tr.fx, tr.fy, events, back) : [];   // place prise pendant le passage : il reste au départ
     if (flipped && tr.local) for (const b of [robot, ...kept.map((k) => k[0])]) { if (b.inv) delete b.inv; else b.inv = true; if (b !== robot && !state.carcasses.includes(b)) { b.onGround = false; b.coyoteTicks = 0; } }
   } else {                                                           // bloqué : on le RENVOIE à son point de départ, sans rien changer
     robot.x = tr.fx; robot.y = tr.fy;
     for (const [b, dx, dy0] of riders) { b.x = tr.fx + dx; b.y = tr.fy + dy0; }   // TOUTE la pile est renvoyée, rien n'est détruit
+    if (tr.kind === "PORTAL" && level.tether) for (const b of transitBodies(state, tr)) tetherWarp(state, level, b, tr.to, tr.from);
     events.push({ type: "gateBlocked", tick: state.tick, id: level.traps[tr.from].id, x: robot.x, y: robot.y, w: robot.w, h: robot.h });
   }
   robot.vx = 0; robot.vy = 0; robot.onGround = false;
@@ -309,8 +326,10 @@ function stepCarcassGates(state, level, events) {
       const dest = level.traps[g.to], arr = portalArrival(dest, c.w, c.h);
       const rect = { x: arr.x, y: arr.y, w: c.w, h: c.h };
       if (!isFree(state, level, rect, c, true)) continue;             // arrivée occupée : le cadavre reste là (il bloquerait l'arrivée de toute façon)
+      if (level.tether && !relayFits(state, level, c, i, g.to, arr.x, arr.y)) continue;   // FIL : trop court pour arriver là
       events.push({ type: "gateWarp", tick: state.tick, from: def.id, to: dest.id, x: c.x, y: c.y, w: c.w, h: c.h, tx: arr.x, ty: arr.y });
       c.x = arr.x; c.y = arr.y; c.vy = 0; c.portalLock = true; delete c.padT;
+      if (level.tether) tetherWarp(state, level, c, i, g.to);
       break;
     }
     // Un cadavre qui RESTE posé sur une pastille (portail éteint ou à l'arrivée bloquée, mal centré, inverseur...) ne doit pas encombrer l'appareil : il DISPARAÎT.

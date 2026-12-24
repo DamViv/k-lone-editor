@@ -19,8 +19,8 @@ test.after(() => fs.rmSync(TMP, { recursive: true, force: true }));
 /** Copie du cœur avec UN défaut dans un fichier de src/editor/core ; renvoie settings.js et checks.js de la copie. */
 async function mutant(name, file, from, to) {
   const root = path.join(TMP, name, "src");
-  fs.cpSync(path.join(SRC, "core"), path.join(root, "core"), { recursive: true, filter: (p) => !/\.mutant-/.test(p) })   // (copies mutantes posées un instant par d'autres tests en parallèle);
-  fs.cpSync(path.join(SRC, "editor", "core"), path.join(root, "editor", "core"), { recursive: true, filter: (p) => !/\.mutant-/.test(p) })   // (copies mutantes posées un instant par d'autres tests en parallèle);
+  fs.cpSync(path.join(SRC, "core"), path.join(root, "core"), { recursive: true, filter: (p) => !/\.mutant-/.test(p) });   // (copies mutantes posées un instant par d'autres tests en parallèle)
+  fs.cpSync(path.join(SRC, "editor", "core"), path.join(root, "editor", "core"), { recursive: true, filter: (p) => !/\.mutant-/.test(p) });   // (copies mutantes posées un instant par d'autres tests en parallèle)
   const f = path.join(root, "editor", "core", file), src = fs.readFileSync(f, "utf8").replace(/\r\n/g, "\n");
   assert.equal(src.split(from).length, 2, `défaut « ${name} » : motif absent ou multiple dans ${file}`);
   fs.writeFileSync(f, src.replace(from, to));
@@ -169,7 +169,7 @@ test("4c : activation d'un nettoyeur (au temps, par déclencheur existant, toujo
 
 test("4e : boucles, fil du niveau et par station, gravité par station, difficulté, étiquettes, notes", () => {
   const s = stRoom();
-  ok(ST.setLoops(s, 300)); assert.throws(() => ST.setLoops(s, 29), /30/); assert.throws(() => ST.setLoops(room(), 300), /plusieurs robots/);
+  ok(ST.setLoops(s, 300)); assert.throws(() => ST.setLoops(s, 29), /30/); assert.throws(() => ST.setLoops(room(), 300), /portails/, "salle à portails : refusé (un seul robot ne l'est plus)");
   const t = ST.setTether(s, 400); ok(t); assert.throws(() => ST.setTether(s, 39), /40/);
   ok(ST.setStationTether(t, "s2", null), "station sans fil");
   ok(ST.setStationTether(s, "s2", 200), "fil propre sans fil du niveau");

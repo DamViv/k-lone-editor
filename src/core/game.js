@@ -40,7 +40,7 @@ import { createSquad, switchRobot, carrySnapshot, stepCarry, stepIdleRobots, che
 import { createStations, stepStations, releaseStations, afterWipe, stepWaiting } from "./stations.js";
 import { pressRec, recordStep, cancelRec, stepLoops, stopLoop } from "./loops.js";
 import { stepCarcasses, isCarcassOutOfBounds, destroyCarcass, startDissolve } from "./carcasses.js";
-import { stepTriggers, updateTraps, checkHazards, stepPurgeZones, stepPlates, stepCheckpoints } from "./traps.js";
+import { stepTriggers, stepCrumbles, updateTraps, checkHazards, stepPurgeZones, stepPlates, stepCheckpoints } from "./traps.js";
 import { stepCleaners, checkWardenKill } from "./cleaners.js";
 export { destroyCarcass, startDissolve };
 
@@ -347,13 +347,14 @@ function stepTick(state, level, input, events) {
 
 /**
  * Un tick du monde (indépendant du robot : il tourne aussi pendant la réimpression).
- * Ordre FIXE (déterminisme) : plaques/portes -> checkpoints -> triggers -> pièges (minuteries) -> dangers -> Nettoyeurs ->
+ * Ordre FIXE (déterminisme) : plaques/portes -> checkpoints -> triggers -> sol friable sous les pieds -> pièges (minuteries) -> dangers -> Nettoyeurs ->
  * contact Warden -> zones de purge -> carcasses (chute, vide, porte).
  */
 function stepWorld(state, level, events) {
   stepPlates(state, level, events);
   stepCheckpoints(state, level, events);
   stepTriggers(state, level, events);
+  stepCrumbles(state, level, events);              // sol friable : armé par un robot posé dessus
   updateTraps(state, level, events);
   stepGates(state, level, events);                 // portails / inverseurs : capture, transit, arrivée
   if (!state.transit) checkHazards(state, level, events);               // en transit, le robot est INVULNÉRABLE

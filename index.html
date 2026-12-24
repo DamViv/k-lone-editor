@@ -126,6 +126,21 @@
       .bubble-tip { position: absolute; width: 0; height: 0; border-left: 8px solid transparent; border-right: 8px solid transparent; }
       .bubble-tip.above { border-top: 8px solid #00CFFF; }
       .bubble-tip.below { border-bottom: 8px solid #00CFFF; }
+      /* BULLES D'AIDE du niveau (platform/hints.js) : grand panneau CENTRÉ + bouton OK, jeu en pause ; texte seul */
+      .hints { position: fixed; inset: 0; z-index: 26; background: rgba(4, 6, 12, 0.45); touch-action: none; -webkit-user-select: none; user-select: none; }
+      .hints.hidden { display: none; }
+      .hint { position: absolute; box-sizing: border-box; display: flex; flex-direction: column; align-items: center; gap: 14px; padding: 18px 20px 16px; overflow: auto;
+        background: rgba(8, 14, 24, 0.97); border: 3px solid #7affd6; border-radius: 14px; box-shadow: 0 0 18px rgba(122, 255, 214, 0.35);
+        color: #e8fbff; font: 20px/30px monospace; text-align: center; overflow-wrap: anywhere; animation: hint-in 0.25s ease-out; }
+      .hint-text { width: 100%; }
+      .hint-ok { min-width: 120px; min-height: 48px; padding: 0 24px; border: 2px solid #7affd6; border-radius: 10px; background: #12302a; color: #e8fbff;
+        font: bold 20px monospace; cursor: pointer; touch-action: none; }
+      .hint-key { display: inline-block; min-width: 28px; padding: 0 8px; margin: 0 4px; border: 2px solid #cfefff; border-bottom-width: 4px; border-radius: 6px;
+        font: bold 17px/26px monospace; text-align: center; vertical-align: middle; }
+      .hint-btn { display: inline-block; width: 36px; height: 36px; margin: 0 4px; border: 2px solid #4fdcff; border-radius: 50%; vertical-align: middle; box-sizing: border-box; }
+      .hint-btn canvas { width: 28px; height: 28px; display: block; margin: 2px; }
+      @keyframes hint-in { from { opacity: 0; transform: scale(0.96); } to { opacity: 1; transform: none; } }
+      @media (prefers-reduced-motion: reduce) { .hint { animation: none; } }
       /* STATIONS : case vide de la colonne (robot mort, impression…) : invisible mais garde sa place (les autres ne sautent pas) */
       .tb-robot.vide { visibility: hidden; pointer-events: none; }
       /* STATIONS : réserve = batterie de cellules (canvas, taille posée par topbar.js) ; on la touche pour son explication */
