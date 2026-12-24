@@ -95,7 +95,7 @@ export const RULES = Object.freeze([
   rule("team-body-roster", "value", "Ce corps n'est pas dans les corps proposés du niveau.", (d, v) => Array.isArray(d.roster) && !d.roster.includes(v)),
   rule("squad-max", "tool", "7 robots en veille au plus (8 robots en tout).", (d) => list(d, "squad").length >= 7),
   // §3.4 Vue
-  rule("view-bounds", "value", "Vue fixe : au moins 160 × 90, dans la largeur du monde, et son bas sur le bas du monde (720).",
+  rule("view-bounds", "value", "Limites du niveau : au moins 160 × 90, dans la largeur du monde, et son bas sur le bas du monde (720).",
     (d, v) => !v || typeof v !== "object" || !(v.w >= 160 && v.h >= 90 && v.x >= 0 && v.x + v.w <= d.width && v.y + v.h === 720)),
   // §3.5 Robots en veille : un seul sens de gravité (un niveau à STATIONS peut mêler sol et plafond depuis le 21/12/2026)
   rule("gravity-same", "value", "Robots en veille : toutes les imprimantes ont la même gravité (un seul sens par niveau).",

@@ -92,7 +92,7 @@ test("vue fixe : déplacer garde le bas sur 720, redimensionner est borné (160 
 test("défaut réintroduit : sans la sélection de la vue fixe dans hitTest (le défaut d'avant), le parcours le voit", async () => {
   const M = await srcMutant("src/editor/core/edit.js", [["  if (v && x >= v.x && x <= v.x + VIEW_TAG.w * px && y >= v.y && y <= v.y + VIEW_TAG.h * px) return { kind: \"view\" };", ""], ["    if (outer && !inner) return { kind: \"view\" };", "    if (outer && !inner && false) return { kind: \"view\" };"]]);
   const { fails } = everyoneSelectableAndRemovable(M);
-  assert.equal(fails.length, 1); assert.match(fails[0], /^Vue fixe : clic/);
+  assert.equal(fails.length, 1); assert.match(fails[0], /^Limites du niveau : clic/);
 });
 
 test("outil Détecteur (22/12/2026) : un tracé pose un DÉTECTEUR (clic seul : faisceau 6 × 120), accepté par le chargeur, redimensionnable, qui ne se colle pas au sol ; défaut réintroduit vu", async () => {

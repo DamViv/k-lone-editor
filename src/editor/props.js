@@ -211,8 +211,8 @@ export function createProps(root, api) {
     }
     root.append(geometry(doc, sel));
     if (sel.kind === "view") {                                         // vue fixe : bas toujours collé à 720 (y recalculé)
-      root.append(el("p", { class: "dim small" }, "Bas collé au bas du monde (720) : y suit la hauteur. Suppr (ou ce bouton) la retire : la caméra suit alors le robot."));
-      root.append(optButton(false, "Retirer la vue fixe", OK, () => api.act("view", null)));
+      root.append(el("p", { class: "dim small" }, "Bas collé au bas du monde (720) : y suit la hauteur. Suppr (ou ce bouton) les retire : la caméra suit alors le robot dans tout le monde."));
+      root.append(optButton(false, "Retirer les limites du niveau", OK, () => api.act("view", null)));
       return;
     }
     const badges = linkBadges(doc);
@@ -393,9 +393,9 @@ export function createProps(root, api) {
     root.append(int(`Largeur du monde (≥ 1280 px ; hauteur fixe ${WORLD_H})`, doc.width, (v) => api.act("width", v), { min: 1280 }));
     if (doc.width > MINIMAP_WARN_WIDTH) root.append(el("p", { class: "small" }, `△ Au-delà de ${MINIMAP_WARN_WIDTH} px, la mini-carte du jeu devient peu lisible.`));
     root.append(int("Graine du hasard (entier)", doc.seed === undefined ? 1 : doc.seed, (v) => api.act("seed", v)));
-    root.append(el("div", { class: "field" }, el("div", { class: "flabel" }, "Vue fixe"),
-      doc.view ? el("p", { class: "small" }, `x ${doc.view.x}, ${doc.view.w} × ${doc.view.h} (bas collé à 720)`) : el("p", { class: "dim small" }, "Absente : la caméra suit le robot. Outil ▭ pour tracer le cadre."),
-      doc.view ? optButton(false, "Retirer la vue fixe", OK, () => api.act("view", null)) : null));
+    root.append(el("div", { class: "field" }, el("div", { class: "flabel" }, "Limites du niveau"),
+      doc.view ? el("p", { class: "small" }, `x ${doc.view.x}, ${doc.view.w} × ${doc.view.h} (bas collé à 720)`) : el("p", { class: "dim small" }, "Absentes : la caméra suit le robot dans tout le monde. Outil ▭ pour tracer le cadre."),
+      doc.view ? optButton(false, "Retirer les limites du niveau", OK, () => api.act("view", null)) : null));
     const sol = Array.isArray(doc.declaredSolution) ? doc.declaredSolution.reduce((s, r) => s + (Array.isArray(r) ? r[1] : 0), 0) : 0;
     root.append(el("div", { class: "field" }, el("div", { class: "flabel" }, "Solution"),
       el("p", { class: "small" }, sol ? `déclarée : ${sol} ticks (${(sol / 60).toFixed(1)} s)` : "aucune : testez (T), finissez le niveau, puis « Déclarer comme solution »."),

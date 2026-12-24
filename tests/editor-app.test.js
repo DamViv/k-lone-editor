@@ -105,7 +105,7 @@ test("Nouveau niveau : l'éditeur couvre l'écran ; barre (Menu, Annuler, Rétab
 test("catégorie → fenêtre d'outils en toutes lettres ; l'outil choisi RESTE actif (deux blocs d'affilée) ; « Outil : … » l'arrête", () => {
   const a = makeApp(); a.newLevel();
   a.press("cat:decor");
-  assert.ok(/Bloc/.test(a.uiText()) && /Vue fixe/.test(a.uiText()));
+  assert.ok(/Bloc/.test(a.uiText()) && /Limites du niveau/.test(a.uiText()));
   a.press("tool:block");
   assert.equal(a.S().tool, "block"); assert.equal(a.S().popup, null);
   assert.match(a.uiText(), /Outil : Bloc/);

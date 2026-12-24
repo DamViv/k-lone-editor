@@ -68,7 +68,7 @@ export function designChecks(doc, opts = {}) {
 
   // 5. HORS DE LA VUE FIXE
   const v = doc.view;
-  if (v && typeof v.x === "number") for (const e of els) if (e.kind !== "block" && !inside(e.rect, v)) say("out-of-view", `${e.label} : hors de la vue fixe (le joueur ne le verra pas).`, e.ref, e.rect);
+  if (v && typeof v.x === "number") for (const e of els) if (e.kind !== "block" && !inside(e.rect, v)) say("out-of-view", `${e.label} : hors des limites du niveau (le joueur ne le verra pas).`, e.ref, e.rect);
 
   // 6. OBJETS SUPERPOSÉS (hors blocs entre eux et zones) ou objet DANS un bloc
   const objs = els.filter((e) => e.kind !== "block" && !ZONES.has(e.kind));

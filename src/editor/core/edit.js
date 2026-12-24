@@ -154,8 +154,8 @@ export function elementsOf(doc) {
 // design et la largeur du monde ne la comptent pas comme un élément). Elle se sélectionne par son BORD ou par son
 // ÉTIQUETTE « Vue fixe » (coin haut-gauche), jamais par l'intérieur : cliquer dans le cadre atteint les objets.
 
-/** Étiquette « Vue fixe » (px d'écran), au coin haut-gauche du cadre (dessinée par src/editor/view.js) : elle sélectionne la vue fixe. */
-export const VIEW_TAG = Object.freeze({ w: 150, h: 20 });
+/** Étiquette « Limites du niveau » (px d'écran), au coin haut-gauche du cadre (dessinée par src/editor/view.js) : elle sélectionne la vue fixe. */
+export const VIEW_TAG = Object.freeze({ w: 190, h: 20 });
 /** Demi-épaisseur (px d'écran) de la bande du BORD de la vue fixe qui la sélectionne. */
 export const VIEW_EDGE_PX = 6;
 /** Taille minimale de la vue fixe (règle view-bounds du chargeur). */
@@ -167,7 +167,7 @@ const VIEW_MIN = Object.freeze({ w: 160, h: 90 });
  */
 export function selectableOf(doc) {
   const out = elementsOf(doc);
-  if (isRect(doc.view)) out.push({ ref: { kind: "view" }, kind: "view", rect: doc.view, label: "Vue fixe", editable: true });
+  if (isRect(doc.view)) out.push({ ref: { kind: "view" }, kind: "view", rect: doc.view, label: "Limites du niveau", editable: true });
   return out;
 }
 
@@ -582,7 +582,7 @@ export function removeRef(doc, ref) {
 export function duplicateRef(doc, ref, dx, dy) {
   requireEditable(doc, ref);
   if (ref.kind === "entry" || ref.kind === "exit") fail("Le départ et la sortie sont uniques.");
-  if (ref.kind === "view") fail("La vue fixe est unique.");
+  if (ref.kind === "view") fail("Les limites du niveau sont uniques.");
   if (ref.kind === "station" || ref.kind === "squad" || ref.kind === "checkpoint") fail("Posez-en un nouveau avec son outil (ses réglages dépendent du reste du niveau).");
   const n = clone(doc);
   if (ref.kind === "terrain") { const r = { ...n.terrain[ref.i] }; r.x += dx; r.y += dy; n.terrain.push(r); return { doc: n, ref: { kind: "terrain", i: n.terrain.length - 1 } }; }

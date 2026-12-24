@@ -58,7 +58,7 @@ export const TOOL_HINTS = Object.freeze({
   squad: "Cliquez pour poser un robot en veille (7 au plus). Son corps : panneau des propriétés.",
   checkpoint: "Cliquez pour poser un point de contrôle (zone de passage 40 × 80).",
   team: "Équipe finie ajoutée : réglez son ordre et ses corps dans les réglages du niveau.",
-  detector: "Tracez la zone d'un détecteur (clic seul : faisceau 6 × 120) : tout ce qui y entre l'actionne. Puis outil Relier : ce détecteur, puis une porte, un laser… Visible ou invisible : ses propriétés.", crumble: "Tracez un sol qui s'effondre quand un robot s'y pose (clic seul : 64 × 16).", view: "Tracez le cadre de la vue fixe : son bas est collé au bas du monde (720).",
+  detector: "Tracez la zone d'un détecteur (clic seul : faisceau 6 × 120) : tout ce qui y entre l'actionne. Puis outil Relier : ce détecteur, puis une porte, un laser… Visible ou invisible : ses propriétés.", crumble: "Tracez un sol qui s'effondre quand un robot s'y pose (clic seul : 64 × 16).", view: "Tracez les limites du niveau : le joueur ne verra rien au-delà, même en dézoomant ; leur bas est collé au bas du monde (720).",
   portal: "Tracez un portail (clic seul : 40 × 80). Le suivant se relie au portail resté seul.",
   inverter: "Tracez la pastille d'un portail antigravité (clic seul : 44 × 8), posée SUR le sol (↑) ou SOUS le plafond (↓) : près d'une surface, elle s'y colle.",
   trigger: "Tracez la zone d'un déclencheur, puis outil Relier : touchez-le, puis un piège (au moins un).",

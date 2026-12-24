@@ -137,7 +137,7 @@ export function createView(canvas, env = {}) {
       ctx.fillStyle = "rgba(7,9,16,0.85)"; ctx.fillRect(p.x, p.y, VIEW_TAG.w, VIEW_TAG.h);
       ctx.strokeStyle = COL.other; ctx.lineWidth = 1; ctx.strokeRect(p.x + 0.5, p.y + 0.5, VIEW_TAG.w - 1, VIEW_TAG.h - 1);
       ctx.fillStyle = COL.other; ctx.textAlign = "left";
-      ctx.fillText(`▭ Vue fixe ${doc.view.w} × ${doc.view.h}`, p.x + 5, p.y + 14, VIEW_TAG.w - 10);
+      ctx.fillText(`▭ Limites du niveau ${doc.view.w} × ${doc.view.h}`, p.x + 5, p.y + 14, VIEW_TAG.w - 10);
     }
     const rectById = {};
     for (const e of els) if (e.ref.kind === "trap" || e.ref.kind === "plate" || e.ref.kind === "trigger" || e.ref.kind === "hint") rectById[e.ref.kind + ":" + e.ref.id] = e.rect;

@@ -99,7 +99,7 @@ export function setWidth(doc, w) {
   if (w === doc.width) return doc;
   const out = elementsOf(doc).find((e) => e.rect.x + e.rect.w > w);
   if (out) fail(`« ${out.label} » dépasserait le bord droit (x ${out.rect.x + out.rect.w} > ${w}) : déplacez-le d'abord.`);
-  if (doc.view && doc.view.x + doc.view.w > w) fail(`La vue fixe dépasserait le bord droit : réduisez-la d'abord.`);
+  if (doc.view && doc.view.x + doc.view.w > w) fail(`Les limites du niveau dépasseraient le bord droit : réduisez-les d'abord.`);
   return { ...clone(doc), width: w };
 }
 

@@ -352,7 +352,7 @@ function endDrag() {
     else refresh();
   } else if (dr.type === "draw") {
     const r = draftRect(dr);                                             // clic seul : taille par défaut (vue fixe : un écran entier)
-    if (run(() => applyDrawTool(history.doc, dr.kind, r, step(), surfaceReach(view.cam.zoom))) && dr.kind === "view") say("Vue fixe posée (bas collé à 720). Cliquez son bord ou son étiquette pour la sélectionner (déplacer, redimensionner, Suppr).", "good");
+    if (run(() => applyDrawTool(history.doc, dr.kind, r, step(), surfaceReach(view.cam.zoom))) && dr.kind === "view") say("Limites du niveau posées (bas collé à 720). Cliquez leur bord ou leur étiquette pour les sélectionner (déplacer, redimensionner, Suppr).", "good");
   } else requestDraw();
 }
 canvas.addEventListener("pointerup", endDrag);
